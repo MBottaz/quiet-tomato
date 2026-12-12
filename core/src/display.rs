@@ -4,12 +4,13 @@
 //! state, no I/O. [`crate::state::Core`] turns its fields into a [`DisplayInput`]
 //! and calls these functions.
 //!
-//! Rules (ISA ISC-1 … ISC-4, ISC-17, ISC-19):
+//! Rules (ISA ISC-1 … ISC-5, ISC-17, ISC-19):
 //! - Idle / focus: `HH:MM`, countdown rounded **up** to the next whole minute.
-//! - Break under one hour: `MM`, otherwise `HH:MM`, same round-up.
+//! - Break: `MM:SS`, countdown rounded **up** to the next whole second, so the
+//!   display changes every second. Minutes are not capped (`75:00`).
 //! - Focus finished: `00:00` forever.
-//! - Overtime: `+MM:SS`, counting **down**-floored seconds from `+00:00`; the minute
-//!   field is not capped (`+75:03`), there is no hour field.
+//! - Overtime: `+MM:SS`, counting **up** from `+00:00`, rounded **down** to whole
+//!   seconds; the minute field is not capped (`+75:03`), there is no hour field.
 //! - Blink: `0.0` outside overtime; `0.5` Hz in overtime, `1.0` Hz from `+15:00`,
 //!   `2.0` Hz from `+30:00` and beyond (capped, ISC-19).
 
@@ -76,12 +77,7 @@ pub fn format_display(input: DisplayInput, now_ms: u64) -> String {
             if elapsed >= duration_ms {
                 format_overtime(elapsed - duration_ms)
             } else {
-                let minutes = minutes_rounded_up(duration_ms - elapsed);
-                if minutes < MINUTES_PER_HOUR {
-                    format!("{minutes:02}")
-                } else {
-                    format_hh_mm(minutes)
-                }
+                format_mm_ss(duration_ms - elapsed)
             }
         }
         DisplayInput::Overtime {
@@ -149,6 +145,12 @@ fn format_hh_mm(total_minutes: u64) -> String {
     )
 }
 
+/// `MM:SS` with at least two digits per field. Minutes are not capped at 59.
+fn format_mm_ss(remaining_ms: u64) -> String {
+    let total_seconds = remaining_ms.div_ceil(MILLIS_PER_SECOND);
+    format!("{:02}:{:02}", total_seconds / 60, total_seconds % 60)
+}
+
 /// `+MM:SS`; minutes are not capped at 59 (ISC-17).
 fn format_overtime(elapsed_ms: u64) -> String {
     let seconds = elapsed_ms / MILLIS_PER_SECOND;
@@ -192,9 +194,13 @@ mod tests {
         assert!(minutes.chars().all(|c| c.is_ascii_digit()), "{text:?}");
     }
 
-    fn assert_mm(text: &str) {
-        assert_eq!(text.len(), 2, "MM is zero-padded in {text:?}");
-        assert!(text.chars().all(|c| c.is_ascii_digit()), "{text:?}");
+    fn assert_mm_ss(text: &str) {
+        let (minutes, seconds) = text.split_once(':').expect("MM:SS must contain a colon");
+        assert_eq!(minutes.len(), 2, "minutes are zero-padded in {text:?}");
+        assert_eq!(seconds.len(), 2, "seconds are zero-padded in {text:?}");
+        assert!(minutes.chars().all(|c| c.is_ascii_digit()), "{text:?}");
+        assert!(seconds.chars().all(|c| c.is_ascii_digit()), "{text:?}");
+        assert!(seconds.parse::<u64>().unwrap() < 60, "seconds are 00..59 in {text:?}");
     }
 
     #[test]
@@ -216,17 +222,22 @@ mod tests {
     }
 
     #[test]
-    fn isc2_break_shows_mm_under_an_hour_and_hh_mm_above() {
-        assert_eq!(format_display(break_running(0, 45), 0), "45");
-        assert_eq!(format_display(break_running(0, 75), 0), "01:15");
-        assert_eq!(format_display(break_running(0, 9), 0), "09");
-        assert_eq!(format_display(break_running(0, 60), 0), "01:00");
-        assert_mm(&format_display(break_running(0, 45), 0));
-        assert_hh_mm(&format_display(break_running(0, 75), 0));
+    fn isc2_break_shows_mm_ss_and_changes_every_second() {
+        assert_eq!(format_display(break_running(0, 45), 0), "45:00");
+        assert_eq!(format_display(break_running(0, 75), 0), "75:00");
+        assert_eq!(format_display(break_running(0, 9), 0), "09:00");
+        assert_eq!(format_display(break_running(0, 60), 0), "60:00");
+        assert_mm_ss(&format_display(break_running(0, 45), 0));
+        assert_mm_ss(&format_display(break_running(0, 75), 0));
+
+        // Each whole second changes the text, so the daemon emits every second.
+        assert_eq!(format_display(break_running(0, 5), 0), "05:00");
+        assert_eq!(format_display(break_running(0, 5), SEC), "04:59");
+        assert_eq!(format_display(break_running(0, 5), 2 * SEC), "04:58");
     }
 
     #[test]
-    fn isc3_countdowns_round_up_to_the_next_whole_minute() {
+    fn isc3_countdowns_round_up_to_the_next_whole_unit() {
         let focus = focus_running(0, 25);
         assert_eq!(format_display(focus, SEC), "00:25");
         // Exactly one millisecond left over 24:00 still rounds up to 25.
@@ -237,29 +248,34 @@ mod tests {
         assert_eq!(format_display(focus, 25 * MIN), "00:00");
 
         let brk = break_running(0, 5);
-        assert_eq!(format_display(brk, 1), "05");
-        assert_eq!(format_display(brk, MIN), "04");
-        assert_eq!(format_display(brk, 5 * MIN - 1), "01");
+        assert_eq!(format_display(brk, 1), "05:00");
+        assert_eq!(format_display(brk, SEC), "04:59");
+        assert_eq!(format_display(brk, MIN), "04:00");
+        assert_eq!(format_display(brk, 5 * MIN - 1), "00:01");
+        assert_eq!(format_display(brk, 5 * MIN), "+00:00");
     }
 
     #[test]
-    fn isc4_seconds_appear_only_in_overtime() {
-        // Within one minute the text does not change, i.e. it has no seconds field.
+    fn isc4_seconds_appear_in_break_and_overtime_but_not_focus() {
+        // Focus keeps its minute-only display, i.e. the text does not change within
+        // a minute.
         for second in 0..60 {
             assert_eq!(format_display(focus_running(0, 25), second * SEC), "00:25");
-            assert_eq!(format_display(break_running(0, 5), second * SEC), "05");
         }
         assert_hh_mm(&format_display(focus_running(0, 90), 0));
-        assert_mm(&format_display(break_running(0, 45), 0));
-        assert_hh_mm(&format_display(break_running(0, 75), 0));
 
-        // Overtime is the only place where one second changes the text.
+        // Break now has a seconds field and updates every second.
+        assert_eq!(format_display(break_running(0, 5), 0), "05:00");
+        assert_eq!(format_display(break_running(0, 5), SEC), "04:59");
+        assert_mm_ss(&format_display(break_running(0, 5), 0));
+
+        // Overtime still changes every second.
         assert_eq!(format_display(overtime(0, 5), 5 * MIN), "+00:00");
         assert_eq!(format_display(overtime(0, 5), 5 * MIN + SEC), "+00:01");
     }
 
     #[test]
-    fn isc17_overtime_is_plus_mm_ss_counted_down_floored() {
+    fn isc17_overtime_is_plus_mm_ss_counting_up_floored() {
         let ot = overtime(0, 5);
         assert_eq!(format_display(ot, 5 * MIN), "+00:00");
         assert_eq!(format_display(ot, 5 * MIN + SEC), "+00:01");

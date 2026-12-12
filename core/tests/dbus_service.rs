@@ -334,6 +334,33 @@ async fn isc5_focus_does_not_signal_once_per_second() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn isc5_break_signals_once_per_second_with_mm_ss() {
+    let started = boottime_ms();
+    let harness = Harness::start(
+        "dbus-isc5-break",
+        Some(persisted(State::BreakRunning, started, 5 * MIN, false)),
+    );
+    let conn = connect(&harness.bus).await;
+    let proxy = await_service(&conn).await;
+
+    let mut stream = proxy
+        .receive_state_changed()
+        .await
+        .expect("match rule installed");
+    let changes = state_changes(&mut stream, Duration::from_millis(3_200)).await;
+    assert!(
+        changes.len() >= 3,
+        "the break display must update every second, got {changes:?}"
+    );
+    for (state, display, blink) in &changes {
+        assert_eq!(state, "BreakRunning");
+        assert_eq!(display.len(), 5, "break display is MM:SS: {display}");
+        assert_eq!(display.as_bytes()[2], b':', "break display is MM:SS: {display}");
+        assert_eq!(*blink, 0.0, "the steady break must not blink");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn isc5_overtime_signals_once_per_second() {
     let started = boottime_ms().saturating_sub(6 * MIN);
     let harness = Harness::start(
@@ -419,7 +446,7 @@ async fn isc7_focus_finished_starts_a_break_and_end_break_returns_to_focus() {
     assert_eq!(proxy.get_state().await.expect("state").0, "FocusFinished");
     proxy.start_break().await.expect("StartBreak");
     let (state, display, blink) = proxy.get_state().await.expect("state");
-    assert_eq!((state.as_str(), display.as_str()), ("BreakRunning", "05"));
+    assert_eq!((state.as_str(), display.as_str()), ("BreakRunning", "05:00"));
     assert_eq!(blink, 0.0);
 
     // A second StartBreak is a no-op (ISC-8); EndBreak is the way out.
@@ -453,7 +480,7 @@ async fn isc20_start_focus_from_overtime_stops_the_blink() {
     proxy.start_focus().await.expect("StartFocus");
     let (state, display, blink) = proxy.get_state().await.expect("state");
     assert_eq!((state.as_str(), display.as_str()), ("FocusRunning", "00:25"));
-    assert_eq!(blink, 0.0, "starting focus restores the neutral display (ISC-20)");
+    assert_eq!(blink, 0.0, "starting focus stops the overtime blink (ISC-20)");
     assert!(
         break_endings(&mut ended, Duration::from_millis(1_200))
             .await

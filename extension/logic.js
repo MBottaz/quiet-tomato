@@ -65,3 +65,16 @@ export function showEndBreak(state) {
 export function showsBreakStyle(state) {
     return state === 'BreakRunning' || state === 'Overtime';
 }
+
+/**
+ * Whether the digits use the white-on-red focus look.
+ *
+ * The running focus and the finished-at-00:00 state share the colour, so focus
+ * completion itself causes no visible colour change (ISC-13). Idle stays neutral.
+ *
+ * @param {string|null} state current state from the core
+ * @returns {boolean} true for `FocusRunning` and `FocusFinished`
+ */
+export function showsFocusStyle(state) {
+    return state === 'FocusRunning' || state === 'FocusFinished';
+}

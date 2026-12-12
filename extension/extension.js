@@ -1,8 +1,8 @@
 // Quiet Clock — GNOME Shell extension (Phase 6).
 //
 // A thin GJS client for the Rust core: it renders the latest display string,
-// forwards clicks and menus, blinks in overtime and shows the one notification
-// per break. It owns no timekeeping and no state of its own.
+// forwards clicks and menus, blinks the overtime background and shows the one
+// notification per break. It owns no timekeeping and no state of its own.
 //
 // D-Bus contract: dbus/README.md. Core: `org.quietclock.Core` on the session
 // bus. UUID: quiet-clock@quietclock.org
@@ -17,7 +17,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {blinkIntervalMs, primaryClickCommand, showEndBreak, showsBreakStyle}
+import {blinkIntervalMs, primaryClickCommand, showEndBreak, showsBreakStyle, showsFocusStyle}
     from './logic.js';
 
 const LOG_PREFIX = '[quiet-clock]';
@@ -29,6 +29,8 @@ const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30000;
 const UNAVAILABLE_TEXT = '--:--';
 const BREAK_STYLE = 'quiet-clock-break';
+const FOCUS_STYLE = 'quiet-clock-focus';
+const BLINK_OFF_STYLE = 'quiet-clock-blink-off';
 
 export default class QuietClockExtension extends Extension {
     enable() {
@@ -297,16 +299,24 @@ export default class QuietClockExtension extends Extension {
         if (this._label.text !== display)
             this._label.text = display;
 
-        // BreakRunning and Overtime are white on green; only overtime blinks.
+        // BreakRunning and Overtime are white on green; only overtime blinks,
+        // and only its background. FocusRunning and FocusFinished are white on
+        // red, always steady.
         if (showsBreakStyle(state)) {
+            this._label.remove_style_class_name(FOCUS_STYLE);
             this._label.add_style_class_name(BREAK_STYLE);
             if (state === 'Overtime')
                 this._startBlink(hz);
             else
                 this._stopBlink();
+        } else if (showsFocusStyle(state)) {
+            this._stopBlink();
+            this._label.remove_style_class_name(BREAK_STYLE);
+            this._label.add_style_class_name(FOCUS_STYLE);
         } else {
             this._stopBlink();
             this._label.remove_style_class_name(BREAK_STYLE);
+            this._label.remove_style_class_name(FOCUS_STYLE);
         }
 
         this._syncMenu();
@@ -320,6 +330,7 @@ export default class QuietClockExtension extends Extension {
 
         this._stopBlink();
         this._label.remove_style_class_name(BREAK_STYLE);
+        this._label.remove_style_class_name(FOCUS_STYLE);
         this._syncMenu();
     }
 
@@ -336,14 +347,19 @@ export default class QuietClockExtension extends Extension {
 
         this._stopBlink();
         this._blinkHz = hz;
-        this._label.opacity = 255;
+        // Only the background blinks: the digits keep their white text and stay
+        // fully readable throughout (ISC-18).
+        this._label.remove_style_class_name(BLINK_OFF_STYLE);
         this._blinkSource = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             blinkIntervalMs(hz),
             () => {
                 if (!this._enabled || !this._label)
                     return GLib.SOURCE_REMOVE;
-                this._label.opacity = this._label.opacity === 0 ? 255 : 0;
+                if (this._label.has_style_class_name(BLINK_OFF_STYLE))
+                    this._label.remove_style_class_name(BLINK_OFF_STYLE);
+                else
+                    this._label.add_style_class_name(BLINK_OFF_STYLE);
                 return GLib.SOURCE_CONTINUE;
             });
     }
@@ -355,6 +371,6 @@ export default class QuietClockExtension extends Extension {
         }
         this._blinkHz = 0;
         if (this._label)
-            this._label.opacity = 255;
+            this._label.remove_style_class_name(BLINK_OFF_STYLE);
     }
 }

@@ -76,7 +76,7 @@ for _ in $(seq 100); do call GetState >/dev/null 2>&1 && break; sleep 0.05; done
 
 echo "== daemon owns $IFACE on a private bus (pid $DAEMON_PID) =="
 echo
-echo "1) Break is counting down:"
+echo "1) Break is counting down in MM:SS:"
 call GetState
 echo
 echo "2) Monitoring signals while the break ends (focus on Overtime):"
@@ -93,7 +93,7 @@ echo
 echo "3) Overtime display and blink rate:"
 call GetState
 echo
-echo "4) StartFocus from Overtime (stops the blink, resets to 25:00):"
+echo "4) StartFocus from Overtime (stops the blink, shows red focus):"
 call StartFocus
 call GetState
 echo

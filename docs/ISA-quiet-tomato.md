@@ -27,10 +27,10 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 
 **Display** (`HH`, `MM`, `SS` are zero-padded)
 - [x] ISC-1 (U): Focus shows `HH:MM`, including under one hour (10 min left = `00:10`).
-- [x] ISC-2 (U): Break shows `MM` under one hour, `HH:MM` otherwise.
+- [x] ISC-2 (U): Break shows `MM:SS`, refreshing every second; minutes are not capped (`75:00`).
 - [x] ISC-3 (U): Countdowns round up to the next whole minute.
-- [x] ISC-4 (U): Seconds appear only in overtime.
-- [x] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
+- [x] ISC-4 (U): Seconds appear in the break countdown and overtime; focus shows only `HH:MM`.
+- [x] ISC-5 (I): Outside break/overtime, the display updates only when its value or the state changes; break and overtime update every second.
 - [x] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
 
 **Input**
@@ -42,16 +42,16 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-10 (U): Idle shows the configured focus duration and does not count.
 - [x] ISC-11 (U): Starting focus counts down the focus duration.
 - [x] ISC-12 (U): At zero, focus becomes Focus Finished, stays at `00:00` and waits indefinitely.
-- [x] ISC-13 (M): Focus completion has no notification, sound, blink or color change.
+- [x] ISC-13 (M): Focus completion has no notification, sound or blink, and the red focus background does not change.
 - [x] ISC-14 (U): Starting a break counts down the break duration.
 - [x] ISC-15 (U): At zero, break becomes Overtime.
 
 **Overtime**
 - [x] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
 - [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
-- [x] ISC-18 (M): Break and overtime digits are white on a green background; overtime blinks, even if the notification is dismissed. The break countdown uses the same colours but stays steady.
+- [ ] ISC-18 (M): Focus (running and finished) is white on a red background; break and overtime are white on a green background. Only overtime blinks, even if the notification is dismissed, and only the background blinks so the white digits stay visible. *(The earlier green/overtime M passed in Phase 6. The red focus palette, the darker green and the background-only blink still need one live glance; the stylesheet wiring is covered by `make check-extension`.)*
 - [x] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
-- [x] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
+- [x] ISC-20 (I): Starting focus stops the blink, switches to the red focus look and resets overtime.
 
 **Reliability**
 - [x] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
@@ -60,7 +60,7 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-24 (I): After a reboot, the clock starts in Idle.
 
 **Configuration**
-- [x] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist. *(Live preferences process: SpinRows wrote 7/3 through `SetConfig` and the daemon persisted them; Reset button activated via AT-SPI.)*
+- [x] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist. *(Live preferences process: SpinRows wrote 7/3 through `SetConfig` and the daemon persisted them; Reset button activated via AT-SPI.)* The Settings window also offers Start/Stop/Restart buttons for the timer daemon; these are lifecycle controls, not persisted settings, so they do not widen ISC-25 or the "no other settings" constraint.
 
 ## Decisions
 
@@ -69,7 +69,7 @@ Append changes here with date and reason, and update the affected criteria.
 2026-12-12:
 - GNOME first, with no separate app window; a reusable Rust core keeps the hardware path open.
 - Left click starts the next phase, for a minimal workflow.
-- Overtime shows seconds as a deliberately visible signal; elsewhere they are distraction.
+- Overtime shows seconds as a deliberately visible signal; elsewhere they are distraction. *(Superseded for the break by the 2026-12-12 post-Phase 6 decision below.)*
 - Blink rate is capped at 2 Hz to stay under the 3 flashes per second accessibility limit.
 - Assumed: Idle shows the focus duration, giving the first click a target.
 - Assumed: reboot resets to Idle, to keep persistence simple.
@@ -208,7 +208,8 @@ Append changes here with date and reason, and update the affected criteria.
   width while blinking. The interval is `1000 / (2 * blink_hz)` ms (1 s, 0.5 s,
   0.25 s at 0.5/1/2 Hz), re-armed only when the rate changes so the 1 s overtime
   signals do not jitter the phase. Green is a stylesheet colour (`#33d17a`) and is
-  removed on every non-overtime state (ISC-18/19/20).
+  removed on every non-overtime state (ISC-18/19/20). *(Opacity blink and this
+  exact green are superseded by the last 2026-12-12 entry.)*
 - The core connection is one `Gio.DBusProxy` reused across daemon restarts:
   `notify::g-name-owner` triggers a fresh `GetState`, the label shows `--:--` while
   the name is unowned, and failures retry with 1→30 s backoff (ISC-23). All proxy
@@ -240,7 +241,8 @@ Append changes here with date and reason, and update the affected criteria.
   auto-start.
 - **Break/overtime look.** `BreakRunning` and `Overtime` share one stylesheet
   class: white digits (`#ffffff`) on a green pill (`#33d17a`). The break is steady;
-  only overtime blinks (ISC-18/19). The horizontal padding lives in the base
+  only overtime blinks (ISC-18/19). *(The green is superseded by the last
+  2026-12-12 entry.)* The horizontal padding lives in the base
   `.quiet-clock-label` class so switching states never changes the panel width
   (ISC-6). This replaces the earlier green-text-on-black overtime look.
 - **Reset is a command, not a setting.** `Reset` (D-Bus + Settings button) returns
@@ -264,3 +266,53 @@ Append changes here with date and reason, and update the affected criteria.
   asserted by the stylesheet test and the spin-edit path was exercised in the real
   preferences process; a reboot/suspend ends this agent's session, so those two
   cannot be run unattended.
+
+2026-12-12 (post-Phase 6 — focus palette, break seconds, user docs):
+- **Focus palette.** `FocusRunning` and `FocusFinished` now share one stylesheet
+  class: white digits (`#ffffff`) on a red pill (`#e01b24`). `Idle` stays neutral.
+  Focus completion therefore remains a visual non-event: the red background is
+  already there when the digits stop at `00:00` (ISC-13).
+- **Break display.** `BreakRunning` now shows `MM:SS` (e.g. `05:00` → `04:59`),
+  rounded up to the next whole second, so the daemon's change-only signal fires
+  every second. Minutes are not capped at 59. This supersedes ISC-2/ISC-4 and the
+  original "seconds only in overtime" decision: seconds are now visible in both
+  the break and overtime, while focus keeps `HH:MM` to stay quiet.
+- **Break colour.** `BreakRunning` and `Overtime` keep the white-on-green look,
+  then `#33d17a` (superseded by the next entry's darker green); the break is
+  steady and only overtime blinks (ISC-18/19/20). Starting focus replaces green
+  with red.
+- **Docs.** `README.md` is now user-facing (why, what it looks like, fastest
+  install, daily use, options, licence). Developer material moved to
+  `docs/development.md`, including the build/test/install commands, D-Bus CLI,
+  debug recipes and the tool inventory. Illustrative phase images live in
+  `docs/images/`; the project is licensed MIT (`LICENSE`).
+- The new red focus look has not had a live GNOME **M** glance yet, so ISC-18 is
+  unticked pending that check; the stylesheet wiring is covered by
+  `make check-extension`.
+
+2026-12-12 (post-Phase 6 — darker green, background-only blink, daemon buttons):
+- **Darker break green.** The break/overtime background moves from `#33d17a` to
+  `#26a269`. White digits on the old green were too low-contrast; the darker
+  Adwaita green keeps the same white-on-green design while improving readability.
+  The value lives only in `extension/stylesheet.css` (the `quiet-clock-overtime`
+  compatibility synonym gets it too), and `make check-extension` asserts it.
+- **Background-only blink.** Overtime no longer toggles the label's opacity.
+  Instead the extension toggles `quiet-clock-blink-off`, whose transparent
+  background is layered after the green class. The pill's background therefore
+  blinks on/off while the digits remain solid white and readable for the whole
+  cycle. Rate, phase, re-arming and stop-on-focus semantics are unchanged
+  (ISC-18/19/20); this supersedes the Phase 5 "blink toggles opacity" note.
+- **Daemon controls in Settings.** A new "Timer daemon" group shows whether
+  `quiet-clock.service` is active and offers **Start**, **Stop** and **Restart**
+  buttons. `prefs.js` runs `systemctl --user <action> quiet-clock.service`
+  asynchronously (non-blocking, no Shell involvement) and refreshes the status
+  row from `systemctl --user is-active`. Stopping leaves `state.json` intact, so
+  starting or restarting resumes from stored timestamps (ISC-21/23). These are
+  lifecycle controls, not a new persisted setting: ISC-25 still covers exactly
+  the two durations, and no D-Bus contract member was added.
+- **Docs and images.** README, this ISA and `docs/development.md` describe the
+  darker green, the background-only blink and the daemon buttons. The mock-ups in
+  `docs/images/` use the new green.
+- **Checks.** The automated stylesheet/logic test passes for the new classes and
+  colours. ISC-18 stays unticked until the live GNOME **M** glance at the darker
+  green, the background-only blink and the red focus palette.

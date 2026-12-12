@@ -1,230 +1,166 @@
 # Quiet Clock
 
-A quiet focus timer for the GNOME top bar: a few digits that never invite checking,
-one left click to start focus, one to rest, and a single notification when the break
-ends. Full specification: [`docs/ISA-quiet-tomato.md`](docs/ISA-quiet-tomato.md).
+A quiet focus timer for the GNOME top bar: a few digits, one click, and one
+notification when your break ends. No accounts, no stats, no streak, no sound.
 
-> **Status: Phase 6 (v0.1.0).** The timer logic is a pure Rust library,
-> `state.json` is written atomically and survives crashes and reboots, and
-> `quiet-clock-daemon` serves `org.quietclock.Core` on the session bus. The GNOME
-> Shell extension renders the digits, handles left/right clicks, blinks in
-> overtime and shows the break notification. The Settings window edits both
-> durations and can reset the timer. Phase notes: [`docs/done/`](docs/done/); plan:
-> [`docs/todo/00-overview.md`](docs/todo/00-overview.md).
+**TL;DR** — clone the repo and run `make install`, then log out and back in on
+Wayland. Left click starts focus or a break, right click opens Settings. The timer
+survives a daemon or Shell restart, starts Idle after a reboot, and is MIT
+licensed.
 
-## Layout
+## Why Quiet Clock
 
-```
-core/        Rust crate: library + daemon binary (state, timekeeping, config, D-Bus)
-  systemd/   user unit for the daemon
-  tests/     process-level lifecycle tests + D-Bus integration tests
-extension/   GNOME Shell extension: extension.js, logic.js, prefs.js, stylesheet.css
-dbus/        D-Bus interface XML and its contract documentation
-docs/        ISA, phase plan, persistence format
-tools/       contract checks, extension-logic tests, demo and manual-test scripts
-```
+**TL;DR** — it is a Pomodoro-shaped timer that stays out of the way: it never
+starts a phase by itself, keeps focus silent, asks for attention exactly once
+when a break ends, then lets overtime grow visibly until you choose to return.
 
-Runtime data (state + config) lives in one removable directory:
-`${QUIET_CLOCK_DATA_DIR:-${XDG_DATA_HOME:-~/.local/share}/quiet-clock}/state.json`.
-See [`docs/persistence-format.md`](docs/persistence-format.md) for the file format.
+Most focus apps want to be a workspace: task lists, statistics, streaks, sounds,
+accounts and a window you keep checking. Quiet Clock is the opposite.
 
-## Contracts fixed in Phase 1
+- **You control every transition.** It starts Idle and does nothing until you
+  click. There are no forced cycles and no automatic break.
+- **Focus is silent.** The digits count down; when they reach `00:00` they simply
+  wait. No notification, sound or blink interrupts deep work.
+- **One break notification.** When the break ends you get a single desktop
+  notification. Overtime then keeps counting in the top bar, its background
+  blinking faster the longer you stay away, even if you dismiss the notification.
+  The white digits stay visible the whole time.
+- **Nothing to lose.** The core daemon derives time from stored timestamps, so a
+  crash or a Shell restart does not restart your phase. After a real reboot the
+  clock returns to Idle.
+- **Local and removable.** No network, accounts, telemetry or cloud. State and
+  settings live in one directory you can delete.
 
-| Contract | Source of truth |
-|---|---|
-| D-Bus API (`org.quietclock.Core`) | [`dbus/org.quietclock.Core.xml`](dbus/org.quietclock.Core.xml), explained in [`dbus/README.md`](dbus/README.md) |
-| Persisted state + config (`~/.local/share/quiet-clock/state.json`) | [`docs/persistence-format.md`](docs/persistence-format.md), types in `core/src/persist.rs` |
-| State vocabulary (`Idle`, `FocusRunning`, `FocusFinished`, `BreakRunning`, `Overtime`) | `core/src/state.rs`, shared verbatim by JSON and D-Bus |
+## What it looks like
 
-## Prerequisites
+**TL;DR** — the top bar shows only the digits. Idle is neutral, focus is red,
+break is green and counts down in `MM:SS`, and overtime counts up while its green
+background blinks (the digits themselves always stay visible).
 
-- Rust (tested with `rustc` 1.100 / `cargo` 1.100; the crate needs 1.89 for `zbus` 6)
-- GNOME Shell 51.1
-- `gjs` (ships with GNOME Shell; runs the extension-logic checks in `make check`)
-- `xmllint`, `python3` with PyGObject (for `make check`)
-- `dbus-daemon` and `gdbus` (integration tests and `make demo`; part of a normal
-  Fedora/Debian desktop install)
-- Optional: `rustfmt` and `clippy` packages for `make fmt` / `make lint`
+| Phase | Top bar | What is happening |
+|---|---|---|
+| Idle | <img src="docs/images/idle.png" alt="Idle: 00:25 on a neutral background" width="340"> | Shows your focus duration but does not count. |
+| Focus | <img src="docs/images/focus.png" alt="Focus: 24:37 on a red background" width="340"> | Red background, counts down in `HH:MM`. Silent when it ends. |
+| Focus finished | <img src="docs/images/focus-finished.png" alt="Focus finished: 00:00 on a red background" width="340"> | Stays red at `00:00` and waits for your click. |
+| Break | <img src="docs/images/break.png" alt="Break: 04:12 on a green background" width="340"> | Green background, counts down in `MM:SS`, refreshing every second. |
+| Overtime | <img src="docs/images/overtime.png" alt="Overtime: +00:07 on a green background" width="340"> | Green background blinking, white digits visible, counting up from `+00:00`. |
 
-## Build and test
+The full cycle as an animation:
 
-```sh
-make            # cargo build + contract checks + tests
-make test       # cargo test (unit + daemon lifecycle, no GNOME needed)
-make check      # xmllint + D-Bus contract + extension logic + cargo tests
-make check-extension  # plain gjs: click mapping, menu visibility, break colours, blink intervals
-make run-daemon # run the daemon in the foreground (Ctrl+C stops it)
-```
+![Quiet Clock phases animation](docs/images/timer.gif)
 
-`make test` includes process-level checks that spawn the real daemon, kill it
-mid-focus and mid-overtime, restart it and assert the state survived, and that
-`ldd` shows no GNOME/GLib libraries. The Phase 4 suite (`core/tests/dbus_service.rs`)
-starts a **private `dbus-daemon` per test**, so it never touches your session bus
-and can run in parallel. It asserts the Phase 1 contract by introspection,
-change-only signals (one per second in overtime, none per second in focus),
-`BreakEnded` exactly once across restarts, the command semantics, `Reset`,
-config round-trip and restart recovery. A fresh data directory is also asserted
-to stay `Idle` until an explicit command: starting the daemon never starts a
-phase on its own.
+The images are illustrative mock-ups of the top-bar pill; the real extension is a
+thin GNOME Shell client and follows your Shell theme for the neutral state.
 
-`make check-extension` runs `tools/test-extension-logic.js` with plain `gjs`: the
-left-click decision table for every state (ISC-7/8), "End break" menu visibility
-(ISC-9), the white-on-green break/overtime style (ISC-18) and the 0.5/1/2 Hz
-blink intervals (ISC-18/19). No Shell, display or bus is needed.
+## Get started fast
 
-## Install and run
+**TL;DR** — install Rust and the GNOME 51 build tools, run `make install`, and
+log out/back in once on Wayland. The top bar should show `00:25`.
 
-The extension is a thin client: start the core daemon first, then enable the
-extension. One command installs and enables both:
+Requirements: GNOME Shell 51 and a Rust toolchain (`cargo`, `rustc`). The install
+also uses `systemctl`, `gnome-extensions` and the usual desktop D-Bus tools. Test
+and development tools are listed in the [developer guide](docs/development.md).
+
+From a checkout of this repository:
 
 ```sh
-make install              # daemon + systemd unit + extension, then enables them
+make install
 ```
 
-Or install the two pieces separately while developing:
+`make install` builds the daemon, installs both halves and enables them. On
+Wayland, a newly installed extension is only picked up after one logout/login;
+after that the top bar shows the timer.
+
+To remove everything, including the state and settings directory:
 
 ```sh
-make install-daemon       # binary to ~/.local/bin, unit to ~/.config/systemd/user
-systemctl --user enable --now quiet-clock.service
-
-make install-extension    # copy extension/ into ~/.local/share/gnome-shell/extensions/<uuid>/
-gnome-extensions enable quiet-clock@quietclock.org
+make uninstall
 ```
 
-On Wayland, a **newly installed extension directory** (or changed extension
-JavaScript) may need one logout/login before the Shell loads it. If the top bar
-shows `--:--`, the extension is loaded but the core is not reachable: check
-`systemctl --user status quiet-clock.service` (or `make run-daemon`).
+## Use it
 
-`make uninstall` removes the extension, the daemon unit and the runtime data
-directory (`~/.local/share/quiet-clock/`). `make uninstall-extension` and
-`make uninstall-daemon` remove the pieces separately; the data directory is left
-in place by those two.
+**TL;DR** — left click starts focus, then starts the break, then starts focus
+again. Right click opens Settings and, during a break, **End break**. A click
+while a countdown is running does nothing.
 
-## Using the timer
+- **Idle:** shows the configured focus duration. Nothing counts until you click.
+- **Left click:** starts focus from Idle, starts the break when focus has
+  finished, and starts focus again from overtime. It never opens a menu.
+- **While counting down:** a left click is a no-op, so you cannot accidentally
+  skip a phase.
+- **Focus end:** the digits stop at `00:00` on the same red background, with no
+  notification, sound or blink.
+- **Break end:** one notification says the break is over. The digits start
+  counting overtime while the green background blinks at 0.5 Hz, then 1 Hz from
+  `+15:00` and 2 Hz from `+30:00`. Only the background blinks, so the white
+  digits remain readable throughout.
+- **Right click:** opens the menu. **Settings** is always available; **End break**
+  appears only while a break is counting down and starts focus immediately.
 
-The top bar shows only the digits. There is no icon, label or progress bar.
+## Settings and other options
 
-- At startup (and after a reboot) the timer is **Idle**: it shows the configured
-  focus duration but does not count. Nothing starts until you click. Clicking
-  again starts a countdown; the daemon itself never starts a phase.
-- **Left click** starts focus from Idle, starts a break when focus has finished,
-  and starts focus again from overtime. While focus or a break is counting down,
-  a left click does nothing. It never opens a menu.
-- **Right click** opens the menu. **Settings** is always there and opens the two
-  duration spin rows plus **Reset timer**. **End break** appears only while a break
-  is counting down and starts focus.
-- **Settings** reads the durations from the core and writes them back over D-Bus;
-  changes apply from the next phase. **Reset timer** discards the current phase and
-  returns to Idle without touching the durations.
-- Focus completion is silent: the digits simply stop at `00:00`, with no
-  notification, sound, blink or colour change.
-- The break countdown and overtime share one look: white digits on a green
-  background. Only overtime blinks, at 0.5 Hz, then 1 Hz from `+15:00`, then 2 Hz
-  from `+30:00`. The blink is local UI and keeps going if you dismiss the
-  notification. Starting focus (or Reset) restores the neutral look.
-- The display is monospace/tabular, so changing digits never shifts the panel.
+**TL;DR** — right click → **Settings** to change the focus and break durations in
+whole minutes; changes apply from the next phase. **Reset timer** returns to Idle
+without changing the durations. The same window can start, stop and restart the
+timer daemon.
 
-`make install-extension` changes files in an already-enabled extension directory;
-on Wayland, log out and back in to load the new JavaScript. Settings changes do
-not need a reload: the preferences window is a fresh process each time.
+- **Focus duration:** default 25 minutes.
+- **Break duration:** default 5 minutes.
+- **Reset timer:** discards the current phase, keeps your durations, and returns
+  to Idle.
+- **Timer daemon:** shows whether `quiet-clock.service` is running and offers
+  **Start**, **Stop** and **Restart** buttons. Stopping keeps the phase on disk;
+  starting or restarting resumes from the stored timestamps. These are lifecycle
+  controls, not timer settings.
+- **End break:** the menu shortcut from a running break or overtime back to focus.
 
-### Guided manual pass
-
-`tools/manual-extension-test.sh` starts a **throwaway core** on the session bus with
-1-minute focus/break durations, so your real `state.json` and config are never
-touched. It refuses to run while another daemon owns `org.quietclock.Core`; stop
-`quiet-clock.service` first. The script then walks one full cycle and checks each
-state over D-Bus, asking you to confirm the human bits (menu contents, colour,
-blink, notification):
+The same operations are available from a terminal if you prefer:
 
 ```sh
+systemctl --user start quiet-clock.service
 systemctl --user stop quiet-clock.service
-./tools/manual-extension-test.sh
+systemctl --user restart quiet-clock.service
 ```
 
-At the end it stops the throwaway core; restart your real one with
-`systemctl --user start quiet-clock.service`.
-
-## Drive the core from the command line
-
-The daemon is usable without the extension. Two ways:
+Check the service or follow its log:
 
 ```sh
-make demo     # private bus + throwaway state, ends in ~4 s; no side effects
-```
-
-or against your real session bus (stop the systemd unit first if it is running):
-
-```sh
-make run-daemon    # foreground; Ctrl+C stops it
-```
-
-Then in another terminal:
-
-```sh
-# What the extension calls
-gdbus call --session --dest org.quietclock.Core \
-  --object-path /org/quietclock/Core --method org.quietclock.Core.GetState
-
-gdbus call --session --dest org.quietclock.Core \
-  --object-path /org/quietclock/Core --method org.quietclock.Core.StartFocus
-
-gdbus call --session --dest org.quietclock.Core \
-  --object-path /org/quietclock/Core --method org.quietclock.Core.SetConfig 30 10
-
-gdbus call --session --dest org.quietclock.Core \
-  --object-path /org/quietclock/Core --method org.quietclock.Core.Reset
-
-# Watch signals (StateChanged once a minute in focus, once a second in overtime;
-# BreakEnded when the break hits zero)
-gdbus monitor --session --dest org.quietclock.Core
-
-# Inspect the exported API (must match dbus/org.quietclock.Core.xml)
-busctl --user introspect org.quietclock.Core /org/quietclock/Core
-```
-
-The full cycle takes real time (focus 25 min, break 5 min by default). For a fast
-look at the overtime behaviour, `make demo` seeds a break that ends two seconds
-after the daemon starts.
-
-## Run the daemon under systemd
-
-```sh
-make install-daemon       # binary to ~/.local/bin, unit to ~/.config/systemd/user
-systemctl --user enable --now quiet-clock.service
 systemctl --user status quiet-clock.service
 journalctl --user -u quiet-clock.service -f
 ```
 
-`make uninstall-daemon` removes the binary and the unit but leaves the data
-directory (`make uninstall` removes both, including the data). The service is
-deliberately desktop-independent (no GNOME libraries, no autostart entry): it
-starts with the user manager, survives a Shell restart and restarts after a crash
-(`Restart=on-failure`, a clean SIGTERM stop is not restarted). It needs
-`DBUS_SESSION_BUS_ADDRESS`, which the user manager always exports in a GNOME
-session; if the bus is missing or the name is already owned, the daemon exits
-non-zero and systemd retries.
+Advanced users can drive the daemon directly over D-Bus without the extension;
+the commands are in the [developer guide](docs/development.md).
 
-## Troubleshooting
+## If something looks wrong
 
-- `cargo: command not found` → install the Rust toolchain (`cargo`, `rustc`).
-- `make check` fails on `import gi` → install `python3-gobject`.
-- `make check` fails on `gjs` → install the `gjs` package (normally part of GNOME).
-- The panel shows `--:--` → the extension is loaded but `org.quietclock.Core` is
-  not on the session bus. Start the daemon (`systemctl --user start
-  quiet-clock.service` or `make run-daemon`) and it reconnects automatically.
-- Right-click → Settings does nothing right after adding `prefs.js` in a running
-  Wayland session → GNOME caches "has prefs" when it starts. Log out and back in
-  once; the Settings window then opens (it is rebuilt each time, so later edits
-  need no extra reload).
-- The timer is already counting after a logout/login → that is a same-boot daemon
-  restart (ISC-23), not a phase started by the system. After a real reboot the
-  clock always starts Idle (ISC-24); run `Reset` in Settings to stop a phase
-  without waiting for the countdown.
-- `cannot serve org.quietclock.Core ... Name already taken` — another daemon is
-  running (`systemctl --user status quiet-clock.service` or a stray `make run-daemon`).
-- The D-Bus tests fail with `dbus-daemon is installed` — install the `dbus-daemon`
-  (usually `dbus-daemon`/`dbus-tools` package); no test touches the real session bus.
-- Shell-side log for the extension:
-  `journalctl --user -f -o cat /usr/bin/gnome-shell | grep quiet-clock`.
+**TL;DR** — `--:--` in the top bar means the extension is running but the daemon
+is not reachable; start `quiet-clock.service`. A freshly installed extension on
+Wayland may need one logout/login before it appears.
+
+```sh
+systemctl --user start quiet-clock.service
+```
+
+If the digits are frozen, check the service status first, then the Shell log:
+
+```sh
+journalctl --user -u quiet-clock.service -f
+journalctl --user -f -o cat /usr/bin/gnome-shell | grep quiet-clock
+```
+
+More detailed diagnosis, logs, state-file inspection and the throwaway manual test
+are in the [developer guide](docs/development.md).
+
+## Development, specification and licence
+
+**TL;DR** — the user-facing file is this README; the developer guide explains
+build, test, debugging and new-feature workflow. The full behaviour spec is the
+ISA, the D-Bus contract is under `dbus/`, and the project is MIT licensed.
+
+- [Developer guide](docs/development.md) — build, test, install, tools, debugging.
+- [Ideal State Artifact](docs/ISA-quiet-tomato.md) — criteria and decisions.
+- [D-Bus contract](dbus/README.md) — methods, signals and invariants.
+- [Persistence format](docs/persistence-format.md) — `state.json` layout and load rules.
+
+Quiet Clock is released under the [MIT License](LICENSE).

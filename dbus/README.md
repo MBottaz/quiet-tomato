@@ -29,7 +29,8 @@ One vocabulary, verbatim, everywhere (JSON, D-Bus, Rust enum):
 ### `GetState() → (s state, s display, d blink_hz)`
 
 Derived values **at call time**, so the extension never computes time itself.
-`display` is the exact top-bar text (`00:25`, `45`, `+00:00`, …).
+`display` is the exact top-bar text (`00:25` for focus, `05:00` for a break,
+`+00:00` for overtime, …).
 `blink_hz` is `0.0` outside overtime, otherwise `0.5`, `1.0` or `2.0`
 (the rate the extension should blink at right now).
 
@@ -73,8 +74,9 @@ settings beyond these two, ISC-25).
 
 Emitted on every state transition **and** whenever `display` or `blink_hz` changes.
 The daemon re-evaluates internally once per second and emits only on change, which is
-what satisfies ISC-5: outside overtime that is roughly once a minute, in overtime once
-per second. The extension renders the latest signal after one initial `GetState()`.
+what satisfies ISC-5: focus changes about once a minute, while a break and overtime
+change once per second (their displays include seconds). The extension renders the
+latest signal after one initial `GetState()`.
 
 ### `BreakEnded(t break_id)`
 

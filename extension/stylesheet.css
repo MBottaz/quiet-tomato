@@ -3,10 +3,13 @@
  * A monospace face (plus tabular figures where the theme font supports them)
  * keeps every digit the same width, so changing values never shift the panel
  * layout (ISC-6). The padding is part of the base class, so switching between
- * the neutral and break colouring never changes the panel width either.
+ * the neutral, focus and break colouring never changes the panel width either.
  *
- * BreakRunning and Overtime share one look: white digits on a green background.
- * The break is steady; overtime blinks (ISC-18/19).
+ * FocusRunning and FocusFinished share one look: white digits on a red background.
+ * BreakRunning and Overtime share another: white digits on a dark-enough green
+ * background that the white digits stay readable.
+ * The break and focus are steady; only overtime blinks, and it blinks the
+ * background only (ISC-18/19). The digits remain white and visible throughout.
  */
 .quiet-clock-label {
   font-family: monospace;
@@ -15,11 +18,22 @@
   border-radius: 5px;
 }
 
+.quiet-clock-focus {
+  color: #ffffff;
+  background-color: #e01b24;
+}
+
 .quiet-clock-break,
 /* Compatibility: a Shell that still has the pre-Phase-6 extension module cached
  * (Wayland only reloads it after logout) applies the old overtime class. Keeping
  * it as a synonym means overtime is styled with the new palette immediately. */
 .quiet-clock-overtime {
   color: #ffffff;
-  background-color: #33d17a;
+  background-color: #26a269;
+}
+
+/* Overtime blink: only the background toggles on/off; the white digits never do.
+ * This class comes last so its transparent background wins over the green one. */
+.quiet-clock-blink-off {
+  background-color: transparent;
 }

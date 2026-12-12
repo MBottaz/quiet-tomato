@@ -19,7 +19,7 @@
         <annotation name="org.gtk.GDBus.DocString" value="One of Idle, FocusRunning, FocusFinished, BreakRunning, Overtime."/>
       </arg>
       <arg name="display" type="s" direction="out">
-        <annotation name="org.gtk.GDBus.DocString" value="Top-bar text at call time, e.g. 00:25 or +02:13."/>
+        <annotation name="org.gtk.GDBus.DocString" value="Top-bar text at call time, e.g. 00:25 for focus, 05:00 for a break, or +02:13 for overtime."/>
       </arg>
       <arg name="blink_hz" type="d" direction="out">
         <annotation name="org.gtk.GDBus.DocString" value="Overtime blink rate: 0.0 when not in overtime, else 0.5, 1.0 or 2.0."/>

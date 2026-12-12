@@ -92,7 +92,7 @@ impl Transition {
 pub struct View {
     /// State derived from the timestamps at that instant.
     pub state: State,
-    /// Top-bar text at that instant, e.g. `00:25`, `05`, `+02:13`.
+    /// Top-bar text at that instant, e.g. `00:25`, `05:00`, `+02:13`.
     pub display: String,
     /// Overtime blink rate in hertz; `0.0` outside overtime (ISC-19).
     pub blink_hz: f64,
@@ -544,12 +544,12 @@ mod tests {
         assert_eq!(core.start_break(), State::BreakRunning);
         assert_eq!(core.duration_ms(), 5 * MIN);
         assert_eq!(core.break_id(), 1);
-        assert_eq!(core.view().display, "05");
+        assert_eq!(core.view().display, "05:00");
 
         clock.advance_ms(MIN);
-        assert_eq!(core.view().display, "04");
+        assert_eq!(core.view().display, "04:00");
         clock.advance_ms(4 * MIN - SEC);
-        assert_eq!(core.view().display, "01");
+        assert_eq!(core.view().display, "00:01");
         assert_eq!(core.view().state, State::BreakRunning);
     }
 
@@ -760,7 +760,7 @@ mod tests {
         assert_eq!(core.advance_now(), Transition::FocusFinished);
         assert_eq!(core.start_break(), State::BreakRunning);
         assert_eq!(core.duration_ms(), 10 * MIN);
-        assert_eq!(core.view().display, "10");
+        assert_eq!(core.view().display, "10:00");
 
         core.end_break();
         assert_eq!(core.duration_ms(), 50 * MIN);

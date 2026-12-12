@@ -2,12 +2,14 @@
 //
 // The core is the single source of truth: this window reads the durations with
 // `GetConfig`, writes them with `SetConfig` and resets the timer with `Reset`.
-// There is no GSettings schema and no second copy of the values. Only the two
-// durations and the reset action live here — the ISA forbids other settings.
+// There is no GSettings schema and no second copy of the values. The only
+// persisted settings are the two durations — the ISA forbids others. The Timer
+// daemon group adds lifecycle buttons (start/stop/restart the systemd user
+// service); they change no setting and only run `systemctl --user`.
 //
 // The window is built in code with Adwaita rows instead of a Gtk.Builder .ui
-// file: for three rows it keeps the whole settings surface in one readable
-// file and needs no resource bundle or path lookup at install time.
+// file: for a handful of rows it keeps the whole settings surface in one
+// readable file and needs no resource bundle or path lookup at install time.
 
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
@@ -20,6 +22,7 @@ const LOG_PREFIX = '[quiet-clock]';
 const DBUS_NAME = 'org.quietclock.Core';
 const DBUS_PATH = '/org/quietclock/Core';
 const DBUS_IFACE = 'org.quietclock.Core';
+const DAEMON_SERVICE = 'quiet-clock.service';
 
 const DEFAULT_FOCUS_MINUTES = 25;
 const DEFAULT_BREAK_MINUTES = 5;
@@ -30,6 +33,14 @@ export default class QuietClockPreferences extends ExtensionPreferences {
         this._window = window;
         this._saved = null;
         this._loading = true;
+        this._daemonButtons = [];
+        // Async systemctl callbacks may outlive the window; drop the widget
+        // references so they cannot touch destroyed rows or buttons.
+        window.connect('close-request', () => {
+            this._window = null;
+            this._daemonStatusRow = null;
+            this._daemonButtons = [];
+        });
 
         const page = new Adw.PreferencesPage({
             title: _('Quiet Clock'),
@@ -70,6 +81,47 @@ export default class QuietClockPreferences extends ExtensionPreferences {
         resetRow.add_suffix(resetButton);
         resetRow.activatable_widget = resetButton;
         timer.add(resetRow);
+
+        const daemon = new Adw.PreferencesGroup({
+            title: _('Timer daemon'),
+            description: _('The timer daemon runs as the systemd user service ' +
+                           'quiet-clock.service. Stopping or restarting it keeps ' +
+                           'the current phase on disk.'),
+        });
+        page.add(daemon);
+
+        this._daemonStatusRow = new Adw.ActionRow({
+            title: _('Status'),
+            subtitle: _('Checking…'),
+        });
+        daemon.add(this._daemonStatusRow);
+
+        daemon.add(this._daemonRow(
+            _('Start the timer daemon'),
+            _('Launch quiet-clock.service if it is not running.'),
+            _('Start'),
+            () => this._daemonAction(
+                'start',
+                _('Timer daemon started.'),
+                _('Could not start the timer daemon.'))));
+        daemon.add(this._daemonRow(
+            _('Stop the timer daemon'),
+            _('Stop quiet-clock.service; the phase is kept and resumes when started again.'),
+            _('Stop'),
+            () => this._daemonAction(
+                'stop',
+                _('Timer daemon stopped.'),
+                _('Could not stop the timer daemon.'))));
+        daemon.add(this._daemonRow(
+            _('Restart the timer daemon'),
+            _('Stop and start quiet-clock.service, resuming from stored timestamps.'),
+            _('Restart'),
+            () => this._daemonAction(
+                'restart',
+                _('Timer daemon restarted.'),
+                _('Could not restart the timer daemon.'))));
+
+        this._refreshDaemonStatus();
 
         this._saved = [focus, breakMinutes];
         this._loading = false;
@@ -121,6 +173,113 @@ export default class QuietClockPreferences extends ExtensionPreferences {
         } catch (err) {
             console.warn(`${LOG_PREFIX} Reset failed: ${err.message}`);
             this._toast(_('Could not reset the timer. Is the timer daemon running?'));
+        }
+    }
+
+    // --- Timer daemon -------------------------------------------------------
+
+    _daemonRow(title, subtitle, label, onActivate) {
+        const row = new Adw.ActionRow({title, subtitle});
+        const button = new Gtk.Button({
+            label,
+            valign: Gtk.Align.CENTER,
+        });
+        button.connect('clicked', onActivate);
+        row.add_suffix(button);
+        row.activatable_widget = button;
+        this._daemonButtons.push(button);
+        return row;
+    }
+
+    /**
+     * Run `systemctl --user <action> quiet-clock.service` without blocking the
+     * preferences window, then refresh the status row.
+     */
+    _daemonAction(action, successMessage, failureMessage) {
+        const systemctl = GLib.find_program_in_path('systemctl');
+        if (!systemctl) {
+            this._toast(_('Could not find systemctl on this system.'));
+            return;
+        }
+
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(
+                [systemctl, '--user', action, DAEMON_SERVICE],
+                Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (err) {
+            console.warn(`${LOG_PREFIX} cannot run systemctl --user ${action}: ${err.message}`);
+            this._toast(failureMessage);
+            return;
+        }
+
+        this._setDaemonBusy(true);
+        proc.wait_check_async(null, (finished, result) => {
+            let success = false;
+            try {
+                success = finished.wait_check_finish(result);
+            } catch (err) {
+                console.warn(`${LOG_PREFIX} systemctl --user ${action} failed: ${err.message}`);
+            }
+            this._setDaemonBusy(false);
+            this._toast(success ? successMessage : failureMessage);
+            this._refreshDaemonStatus();
+        });
+    }
+
+    _setDaemonBusy(busy) {
+        for (const button of this._daemonButtons)
+            button.sensitive = !busy;
+    }
+
+    _refreshDaemonStatus() {
+        if (!this._daemonStatusRow)
+            return;
+
+        const systemctl = GLib.find_program_in_path('systemctl');
+        if (!systemctl) {
+            this._daemonStatusRow.subtitle = _('Unknown');
+            return;
+        }
+
+        let proc;
+        try {
+            proc = Gio.Subprocess.new(
+                [systemctl, '--user', 'is-active', DAEMON_SERVICE],
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        } catch (err) {
+            console.warn(`${LOG_PREFIX} cannot query the timer daemon: ${err.message}`);
+            this._daemonStatusRow.subtitle = _('Unknown');
+            return;
+        }
+
+        proc.communicate_utf8_async(null, null, (finished, result) => {
+            let output = '';
+            try {
+                const [, stdout] = finished.communicate_utf8_finish(result);
+                output = (stdout ?? '').trim();
+            } catch (err) {
+                console.warn(`${LOG_PREFIX} cannot read the timer daemon status: ${err.message}`);
+            }
+            if (this._daemonStatusRow)
+                this._daemonStatusRow.subtitle = this._daemonStatusText(output);
+        });
+    }
+
+    _daemonStatusText(output) {
+        switch (output) {
+        case 'active':
+            return _('Running');
+        case 'activating':
+            return _('Starting…');
+        case 'deactivating':
+            return _('Stopping…');
+        case 'reloading':
+            return _('Reloading…');
+        case 'failed':
+            return _('Failed');
+        default:
+            return _('Stopped');
         }
     }
 
