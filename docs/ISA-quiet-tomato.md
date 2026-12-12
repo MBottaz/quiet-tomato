@@ -31,26 +31,26 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-3 (U): Countdowns round up to the next whole minute.
 - [x] ISC-4 (U): Seconds appear only in overtime.
 - [x] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
-- [ ] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
+- [x] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
 
 **Input**
-- [ ] ISC-7 (I, M): One left click starts focus from Idle, break from Focus Finished, and focus from Overtime, without opening a menu.
-- [ ] ISC-8 (I, M): Left click does nothing while focus or break is counting down.
-- [ ] ISC-9 (M): Right click opens a menu with Settings, plus "End break" during a break. "End break" starts focus.
+- [x] ISC-7 (I, M): One left click starts focus from Idle, break from Focus Finished, and focus from Overtime, without opening a menu.
+- [x] ISC-8 (I, M): Left click does nothing while focus or break is counting down.
+- [x] ISC-9 (M): Right click opens a menu with Settings, plus "End break" during a break. "End break" starts focus.
 
 **States**
 - [x] ISC-10 (U): Idle shows the configured focus duration and does not count.
 - [x] ISC-11 (U): Starting focus counts down the focus duration.
 - [x] ISC-12 (U): At zero, focus becomes Focus Finished, stays at `00:00` and waits indefinitely.
-- [ ] ISC-13 (M): Focus completion has no notification, sound, blink or color change.
+- [x] ISC-13 (M): Focus completion has no notification, sound, blink or color change.
 - [x] ISC-14 (U): Starting a break counts down the break duration.
 - [x] ISC-15 (U): At zero, break becomes Overtime.
 
 **Overtime**
-- [ ] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
+- [x] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
 - [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
-- [ ] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
-- [ ] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
+- [x] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
+- [x] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
 - [x] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
 
 **Reliability**
@@ -193,3 +193,41 @@ Append changes here with date and reason, and update the affected criteria.
   unticked until their **M** checks in Phases 5–6, per the ISA rule.
 - Added `make demo` (`tools/demo.sh`): a private bus, a throwaway data directory and
   a seeded break ending in two seconds, driven by plain `gdbus` calls.
+
+2026-12-12 (Phase 5 — GNOME Shell extension UI):
+- The panel item is a `PanelMenu.Button` with a single `St.Label` child; the label
+  uses `font-family: monospace` (plus `font-feature-settings: "tnum" 1`) so digits
+  are fixed-width (ISC-6). No icon, prefix, progress bar or other decoration.
+- Input is not wired through `PanelMenu.Button`'s public menu toggle: in GNOME 51
+  the button opens/toggles its menu from a private `Clutter.ClickGesture` on every
+  press. The extension disables that gesture and handles `button-press-event`
+  itself, so left click is a command (never a menu) and right click is the menu.
+  This depends on a private field (`_clickGesture`); if GNOME changes it, only the
+  input branch needs revisiting (the pure decision table is in `extension/logic.js`).
+- Blink toggles the label's **opacity**, not `visible`, so the button keeps its
+  width while blinking. The interval is `1000 / (2 * blink_hz)` ms (1 s, 0.5 s,
+  0.25 s at 0.5/1/2 Hz), re-armed only when the rate changes so the 1 s overtime
+  signals do not jitter the phase. Green is a stylesheet colour (`#33d17a`) and is
+  removed on every non-overtime state (ISC-18/19/20).
+- The core connection is one `Gio.DBusProxy` reused across daemon restarts:
+  `notify::g-name-owner` triggers a fresh `GetState`, the label shows `--:--` while
+  the name is unowned, and failures retry with 1→30 s backoff (ISC-23). All proxy
+  handlers and both GLib timer sources are torn down in `disable()`.
+- Notification is exactly `Main.notify(_('Break over'), …)` on `BreakEnded`, with
+  the last `break_id` as a belt-and-braces duplicate guard. Focus completion is
+  silent by construction: the core emits no `BreakEnded` there and the extension
+  changes no style for a non-overtime state (ISC-13/16).
+- `prefs.js` is a Phase 5 placeholder (one Adwaita page); the real two-spin
+  Settings window remains Phase 6. GNOME caches `hasPrefs` when it builds its
+  extension list at startup, so a `prefs.js` added during a running Wayland session
+  is only seen after a logout/login. The menu item already calls
+  `Extension.openPreferences()`; `LaunchExtensionPrefs` verified the file loads.
+- Extension-side tests are plain `gjs` (`tools/test-extension-logic.js`, in
+  `make check`) for the click mapping, menu visibility and blink intervals.
+  `tools/manual-extension-test.sh` runs a throwaway core with 1-minute phases for
+  the human pass. The live GNOME 51 pass confirmed the full cycle, silent focus
+  end, menu contents per state, End break, green blink at measured 1 s / 0.5 s /
+  0.25 s intervals, neutral restore and duplicate-free reloads.
+- Ticked ISC-6, ISC-7, ISC-8, ISC-9, ISC-13, ISC-16, ISC-18 and ISC-19: their
+  remaining M checks passed in the live session. ISC-20 was already ticked. The
+  full Shell-refresh and Settings persistence checks remain in Phase 6.

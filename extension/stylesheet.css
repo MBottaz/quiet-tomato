@@ -1,8 +1,14 @@
-/* Quiet Clock — Phase 1 skeleton.
+/* Quiet Clock — top-bar digits.
  *
- * Tabular figures keep every digit the same width, so the panel never shifts
- * when the text changes (ISC-6). Nothing else is styled yet.
+ * A monospace face (plus tabular figures where the theme font supports them)
+ * keeps every digit the same width, so changing values never shift the panel
+ * layout (ISC-6). Green is only ever applied in overtime (ISC-18).
  */
 .quiet-clock-label {
+  font-family: monospace;
   font-feature-settings: "tnum" 1;
+}
+
+.quiet-clock-overtime {
+  color: #33d17a;
 }

@@ -1,8 +1,9 @@
-# Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon, Phase 4 D-Bus)
+# Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon, Phase 4 D-Bus,
+# Phase 5 extension UI)
 #
 #   make            build the core and validate the contracts
 #   make test       run the Rust unit, daemon lifecycle and D-Bus tests
-#   make check      validate D-Bus XML + persistence contract + tests
+#   make check      validate D-Bus XML + extension logic + tests
 #   make demo       drive the real daemon with gdbus on a private bus
 #   make run-daemon          run the daemon on your session bus
 #   make install-extension   copy the extension into the local extensions dir
@@ -13,7 +14,8 @@
 SHELL := /bin/bash
 UUID    := quiet-clock@quietclock.org
 EXT_DIR := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
-EXT_FILES := extension/metadata.json extension/extension.js extension/stylesheet.css
+EXT_FILES := extension/metadata.json extension/extension.js extension/prefs.js \
+             extension/logic.js extension/stylesheet.css
 
 CARGO   := cargo
 CARGO_MANIFEST := core/Cargo.toml
@@ -21,7 +23,7 @@ RELEASE_BIN := core/target/release/quiet-clock-daemon
 BIN_DIR := $(HOME)/.local/bin
 USER_UNIT_DIR := $(HOME)/.config/systemd/user
 
-.PHONY: all build test check check-dbus demo fmt lint run-daemon \
+.PHONY: all build test check check-dbus check-extension demo fmt lint run-daemon \
         install-extension uninstall-extension install-daemon uninstall-daemon \
         clean help
 
@@ -36,12 +38,16 @@ build:
 test:
 	$(CARGO) test --manifest-path $(CARGO_MANIFEST)
 
-check: check-dbus test
-	@echo "OK: core builds/tests and the contracts validate"
+check: check-dbus check-extension test
+	@echo "OK: core builds/tests, the contracts and the extension logic validate"
 
 check-dbus:
 	xmllint --noout dbus/org.quietclock.Core.xml
 	python3 tools/check-dbus-xml.py
+
+# Pure UI logic only: no Shell, no D-Bus, no display needed.
+check-extension:
+	gjs -m tools/test-extension-logic.js
 
 # Self-contained showcase: private session bus, throwaway data dir, real daemon.
 demo: build
@@ -78,6 +84,7 @@ install-extension:
 	install -m 644 $(EXT_FILES) $(EXT_DIR)/
 	@echo "Installed to $(EXT_DIR)"
 	@echo "Enable with: gnome-extensions enable $(UUID)"
+	@echo "The Settings window is still the Phase 5 placeholder; Phase 6 replaces it."
 
 uninstall-extension:
 	rm -rf $(EXT_DIR)
