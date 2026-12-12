@@ -1,32 +1,72 @@
-//! `quiet-clock-daemon` — placeholder binary until Phase 3.
+//! `quiet-clock-daemon` — the background timer (Phase 3).
 //!
-//! Phase 3 turns this into the real background daemon (loads state, owns the
-//! D-Bus name via Phase 4). For now it only proves that the pure Phase 2 core
-//! builds, links and runs headless without GNOME libraries.
+//! The daemon owns the state of the timer and its configuration. It loads
+//! `state.json` on start (applying the reboot rule), then wakes once per second to
+//! materialize time-driven transitions and persist them. Nothing is printed during
+//! normal operation; only problems (rejected file, failed write) go to stderr, where
+//! the systemd journal collects them.
+//!
+//! It links no GNOME, GLib or GJS code: the D-Bus service in Phase 4 and the Shell
+//! extension are separate processes, so the same core can later drive hardware.
+//!
+//! SIGTERM/SIGINT stop the loop after the current tick (systemd's stop signal).
 
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use quiet_clock_core::clock::BoottimeClock;
-use quiet_clock_core::persist::Config;
-use quiet_clock_core::state::Core;
-use quiet_clock_core::{DBUS_INTERFACE_NAME, DBUS_OBJECT_PATH, DBUS_SERVICE_NAME};
+use quiet_clock_core::engine::Engine;
+use quiet_clock_core::storage::StateStore;
+
+/// Re-evaluation period. Time is derived from `CLOCK_BOOTTIME` on every read, so a
+/// missed or late tick cannot drift the timer; the tick only makes transitions
+/// durable promptly (and, in Phase 4, drives `StateChanged`).
+const TICK: Duration = Duration::from_secs(1);
+
+/// Set by the signal handler, polled by the main loop.
+static TERMINATE: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn request_termination(_signal: libc::c_int) {
+    // Only an atomic store: async-signal-safe, no allocation or locks.
+    TERMINATE.store(true, Ordering::SeqCst);
+}
+
+/// Installs SIGTERM/SIGINT handlers; the default SIGTERM action would skip cleanup
+/// (harmless here, since saves are atomic, but a clean exit keeps systemd happy).
+fn install_signal_handlers() {
+    let handler: extern "C" fn(libc::c_int) = request_termination;
+    // SAFETY: `sigaction` is called with a fully initialized struct, a valid signal
+    // number and a null old-action pointer; the handler only touches an atomic.
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = handler as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigaction(libc::SIGTERM, &action, std::ptr::null_mut());
+        libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut());
+    }
+}
 
 fn main() -> ExitCode {
-    let config = Config::default();
-    let view = Core::new(config, BoottimeClock::new()).view();
-    eprintln!(
-        "quiet-clock-daemon {} (Phase 2 core, no service or storage yet)\n\
-         would own {} at {} (interface {}), \
-         idle state {} shows {:?} with blink {} Hz, defaults {} min focus / {} min break",
-        env!("CARGO_PKG_VERSION"),
-        DBUS_SERVICE_NAME,
-        DBUS_OBJECT_PATH,
-        DBUS_INTERFACE_NAME,
-        view.state,
-        view.display,
-        view.blink_hz,
-        config.focus_minutes,
-        config.break_minutes,
-    );
+    install_signal_handlers();
+
+    let mut engine = Engine::open(StateStore::from_env(), BoottimeClock::new());
+    report_notices(&mut engine);
+
+    while !TERMINATE.load(Ordering::SeqCst) {
+        std::thread::sleep(TICK);
+        engine.advance();
+        report_notices(&mut engine);
+    }
+
+    // One last evaluation so a phase that ended during the final tick is persisted.
+    engine.advance();
+    report_notices(&mut engine);
     ExitCode::SUCCESS
+}
+
+fn report_notices(engine: &mut Engine<BoottimeClock>) {
+    for notice in engine.take_notices() {
+        eprintln!("quiet-clock: {notice}");
+    }
 }

@@ -80,10 +80,14 @@ Idle example (fresh install, or after a reboot):
 
 1. Missing file → `Idle`, default config, normal first-run.
 2. Malformed JSON, unknown field/state, unsupported `version`, invalid config
-   (`0` minutes) → `Idle` with default config, log a warning, never panic.
-3. `boot_id` mismatch → `Idle`, keep cached `config`? **No**: keep the parsed
-   `config` (settings should survive a reboot, ISC-25) and discard only the phase
-   fields. Timestamps are never reused across boots.
+   (`0` minutes) or incoherent phase fields (`state != Idle` with
+   `duration_ms == 0`; `BreakRunning`/`Overtime` with `break_id == 0`) → `Idle`
+   with default config, log a warning, never panic.
+3. `boot_id` mismatch, or an unreadable boot identity while a phase is stored →
+   `Idle`, keep cached `config`? **No**: keep the parsed `config` (settings should
+   survive a reboot, ISC-25) and discard only the phase fields. Timestamps are never
+   reused across boots. An `Idle` record is not treated as a reboot; its stale boot
+   id and phase fields are normalized instead.
 4. `state != Idle` → derive the current state from the timestamps on first read;
    a phase whose end already passed while the daemon was down advances normally
    (focus → `FocusFinished`, break → `Overtime`), it does not restart.
@@ -92,5 +96,15 @@ Idle example (fresh install, or after a reboot):
 
 - Atomically, on every transition (start focus, start break, focus finished,
   overtime entered) and when the config changes.
+- Atomically, once at daemon startup, to normalize the record (boot id, Idle phase
+  fields) and to persist a phase that ended while the daemon was down.
 - `overtime_notified` is persisted **before** `BreakEnded` is emitted over D-Bus.
 - No write is needed for the passing of time itself: all of it is derived.
+
+## Boot identity
+
+The value of `boot_id` is read from `/proc/sys/kernel/random/boot_id`. If procfs is
+not available the daemon falls back to `btime <seconds>` from `/proc/stat`; if
+neither is readable it cannot prove the timestamps belong to this boot and discards
+any stored phase. `CLOCK_BOOTTIME` restarts at zero on each boot, so a persisted
+timestamp from another boot would otherwise pin the countdown forever.

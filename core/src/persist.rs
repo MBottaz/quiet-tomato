@@ -129,7 +129,9 @@ impl PersistedState {
         }
     }
 
-    /// Parses a file's contents, including format-version and config validation.
+    /// Parses a file's contents, including format-version, config and phase
+    /// validation. Anything the format cannot guarantee is rejected here, so the
+    /// caller falls back to a clean Idle instead of trusting broken timestamps.
     pub fn from_json_str(raw: &str) -> Result<Self, PersistError> {
         let parsed: Self = serde_json::from_str(raw).map_err(PersistError::Malformed)?;
         if parsed.version != FORMAT_VERSION {
@@ -139,7 +141,27 @@ impl PersistedState {
             });
         }
         parsed.config.validate().map_err(PersistError::InvalidConfig)?;
+        parsed.check_coherence()?;
         Ok(parsed)
+    }
+
+    /// Structural invariants the format relies on: a phase other than Idle always
+    /// has a duration snapshot, and a break phase always has a `break_id`.
+    ///
+    /// Idle is deliberately lenient about stale phase fields; the loader normalizes
+    /// them instead of discarding the whole record (and with it the user config).
+    pub fn check_coherence(&self) -> Result<(), PersistError> {
+        if self.state != State::Idle && self.duration_ms == 0 {
+            return Err(PersistError::Incoherent {
+                detail: "a phase other than Idle needs a non-zero duration_ms",
+            });
+        }
+        if matches!(self.state, State::BreakRunning | State::Overtime) && self.break_id == 0 {
+            return Err(PersistError::Incoherent {
+                detail: "a break phase needs a break_id of at least 1",
+            });
+        }
+        Ok(())
     }
 
     /// Renders the record as pretty-printed JSON (one trailing newline).
@@ -157,6 +179,7 @@ pub enum PersistError {
     Malformed(serde_json::Error),
     UnsupportedVersion { found: u32, expected: u32 },
     InvalidConfig(ConfigError),
+    Incoherent { detail: &'static str },
 }
 
 impl std::fmt::Display for PersistError {
@@ -167,6 +190,7 @@ impl std::fmt::Display for PersistError {
                 write!(f, "unsupported state file version {found} (expected {expected})")
             }
             PersistError::InvalidConfig(err) => write!(f, "invalid config: {err}"),
+            PersistError::Incoherent { detail } => write!(f, "incoherent state file: {detail}"),
         }
     }
 }
@@ -276,6 +300,40 @@ mod tests {
             PersistedState::from_json_str(&raw),
             Err(PersistError::InvalidConfig(_))
         ));
+    }
+
+    #[test]
+    fn phase_without_duration_is_rejected() {
+        let raw = EXAMPLE.replace("\"duration_ms\": 1500000", "\"duration_ms\": 0");
+        assert!(matches!(
+            PersistedState::from_json_str(&raw),
+            Err(PersistError::Incoherent { .. })
+        ));
+    }
+
+    #[test]
+    fn break_phase_without_break_id_is_rejected() {
+        let raw = EXAMPLE
+            .replace("FocusRunning", "BreakRunning")
+            .replace("\"break_id\": 3", "\"break_id\": 0");
+        assert!(matches!(
+            PersistedState::from_json_str(&raw),
+            Err(PersistError::Incoherent { .. })
+        ));
+    }
+
+    #[test]
+    fn idle_tolerates_stale_phase_fields_but_a_running_phase_does_not() {
+        // Stale timestamps in Idle are harmless (they are ignored) and must not cost
+        // the user their configuration; the loader normalizes them.
+        let raw = EXAMPLE
+            .replace("FocusRunning", "Idle")
+            .replace("\"phase_started_boottime_ms\": 5234567", "\"phase_started_boottime_ms\": 0")
+            .replace("\"duration_ms\": 1500000", "\"duration_ms\": 0");
+        assert!(PersistedState::from_json_str(&raw).is_ok());
+
+        let raw = EXAMPLE.replace("\"duration_ms\": 1500000", "\"duration_ms\": 0");
+        assert!(PersistedState::from_json_str(&raw).is_err());
     }
 
     #[test]

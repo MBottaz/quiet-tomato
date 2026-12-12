@@ -1,11 +1,12 @@
-# Quiet Clock — developer Makefile (Phase 1 scaffolding)
+# Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon)
 #
 #   make            build the core and validate the contracts
-#   make test       run the Rust unit tests
+#   make test       run the Rust unit + daemon lifecycle tests
 #   make check      validate D-Bus XML + persistence contract + tests
 #   make install-extension   copy the extension into the local extensions dir
+#   make install-daemon      install the daemon binary + systemd user unit
 #
-# The real `make install` (daemon + systemd unit + extension) arrives in Phase 6.
+# The full `make install` (extension + daemon + data dir) arrives in Phase 6.
 
 SHELL := /bin/bash
 UUID    := quiet-clock@quietclock.org
@@ -14,9 +15,13 @@ EXT_FILES := extension/metadata.json extension/extension.js extension/stylesheet
 
 CARGO   := cargo
 CARGO_MANIFEST := core/Cargo.toml
+RELEASE_BIN := core/target/release/quiet-clock-daemon
+BIN_DIR := $(HOME)/.local/bin
+USER_UNIT_DIR := $(HOME)/.config/systemd/user
 
 .PHONY: all build test check check-dbus fmt lint run-daemon \
-        install-extension uninstall-extension clean help
+        install-extension uninstall-extension install-daemon uninstall-daemon \
+        clean help
 
 all: build check
 
@@ -47,6 +52,20 @@ lint:
 
 run-daemon: build
 	./core/target/debug/quiet-clock-daemon
+
+install-daemon:
+	$(CARGO) build --release --manifest-path $(CARGO_MANIFEST)
+	install -Dm755 $(RELEASE_BIN) $(BIN_DIR)/quiet-clock-daemon
+	install -Dm644 core/systemd/quiet-clock.service $(USER_UNIT_DIR)/quiet-clock.service
+	systemctl --user daemon-reload
+	@echo "Installed $(BIN_DIR)/quiet-clock-daemon and $(USER_UNIT_DIR)/quiet-clock.service"
+	@echo "Enable with: systemctl --user enable --now quiet-clock.service"
+
+uninstall-daemon:
+	-systemctl --user disable --now quiet-clock.service
+	rm -f $(USER_UNIT_DIR)/quiet-clock.service $(BIN_DIR)/quiet-clock-daemon
+	-systemctl --user daemon-reload
+	@echo "Removed the daemon binary and user unit (data dir untouched)"
 
 install-extension:
 	install -d $(EXT_DIR)

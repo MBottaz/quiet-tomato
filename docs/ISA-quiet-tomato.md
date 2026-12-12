@@ -126,3 +126,40 @@ Append changes here with date and reason, and update the affected criteria.
   **M** check in Phase 6. ISC-22's production clock exists, but the suspend check is
   still due in Phases 3/6.
 - Added `libc` as the core's only new dependency, solely for `clock_gettime`.
+
+2026-12-12 (Phase 3 — persistence, config and daemon):
+- Data location follows the Phase 1 decision (one removable tree,
+  `~/.local/share/quiet-clock/state.json`); the phase plan's `~/.local/state/`
+  sketch is dropped. `QUIET_CLOCK_DATA_DIR` overrides the directory.
+- Writes are atomic: temp file in the same directory, fsync, rename, directory fsync.
+  Only transitions and config changes write; passing time never does, and a redundant
+  click writes nothing.
+- Loading is total and never panics: missing file → Idle + defaults (first run);
+  unreadable, malformed, unknown field/state, unsupported version, 0-minute config or
+  incoherent phase fields (non-Idle without `duration_ms`, break state without
+  `break_id`) → Idle + default config with a warning on stderr. Because a corrupt file
+  loses the config, an Idle record with stale phase fields is normalized rather than
+  rejected.
+- Boot identity is `/proc/sys/kernel/random/boot_id`, falling back to `btime` from
+  `/proc/stat`. A different identity — or an unreadable one while a phase is stored —
+  discards every phase field but keeps the config (ISC-24, ISC-25). A clean Idle record
+  from a previous boot is not reported as a reboot; only its `boot_id` is refreshed.
+- New `Engine` layer between the daemon and the pure core: load → boot reconcile →
+  materialize a phase that ended while down → save, then save-before-return on every
+  transition. `advance()` therefore persists `overtime_notified` before returning
+  `OvertimeEntered`, which is exactly the ordering `BreakEnded` needs (ISC-16); save
+  failures are logged and retried, never fatal.
+- Daemon: 1 s evaluation loop (all values still derived, never tick-counted),
+  `sigaction` SIGTERM/SIGINT sets an atomic flag and the process exits 0. It writes
+  only warnings to stderr (journald) and links libc/libgcc only — a test runs `ldd`
+  and fails if any GNOME/GLib/GJS library appears.
+- Start method: systemd user unit `quiet-clock.service` (`WantedBy=default.target`,
+  `Restart=on-failure`, installed by `make install-daemon`), chosen over a GNOME
+  autostart entry: desktop-independent, journald logging, crash restart, starts with
+  the user manager and survives a Shell restart. `make install` (Phase 6) will compose
+  it with the extension install.
+- ISC-22's **U** half is now test-backed on the production clock (`CLOCK_BOOTTIME` is
+  non-zero, monotonic, and ≥ `CLOCK_MONOTONIC`); the suspend/resume cycle stays the
+  Phase 6 **M** check. ISC-23/24/25 are proven at process level (spawn, SIGKILL,
+  restart, reboot fixture) but stay unticked until their **I** checks over D-Bus in
+  Phase 4, as the ISA requires.

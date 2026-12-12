@@ -4,20 +4,26 @@ A quiet focus timer for the GNOME top bar: a few digits that never invite checki
 one left click to start focus, one to rest, and a single notification when the break
 ends. Full specification: [`docs/ISA-quiet-tomato.md`](docs/ISA-quiet-tomato.md).
 
-> **Status: Phase 2 (core state machine).** The timer logic, display formatting and
-> blink rates exist and are tested as a pure Rust library with a fake clock. There is
-> no daemon loop, D-Bus service or real UI yet. See [`docs/todo/`](docs/todo/) for the
-> remaining plan.
+> **Status: Phase 3 (persistence, config and daemon).** The timer logic is a pure
+> Rust library, `state.json` is written atomically and survives crashes and reboots,
+> and `quiet-clock-daemon` runs headless under a systemd user unit. There is no
+> D-Bus service or real UI yet. See [`docs/todo/`](docs/todo/) for the remaining plan.
 
 ## Layout
 
 ```
 core/        Rust crate: library + daemon binary (state, timekeeping, config)
+  systemd/   user unit for the daemon
+  tests/     process-level daemon lifecycle tests
 extension/   GNOME Shell extension (thin GJS client over D-Bus)
 dbus/        D-Bus interface XML and its contract documentation
 docs/        ISA, phase plan, persistence format
 tools/       contract validation scripts (run by `make check`)
 ```
+
+Runtime data (state + config) lives in one removable directory:
+`${QUIET_CLOCK_DATA_DIR:-${XDG_DATA_HOME:-~/.local/share}/quiet-clock}/state.json`.
+See [`docs/persistence-format.md`](docs/persistence-format.md) for the file format.
 
 ## Contracts fixed in Phase 1
 
@@ -38,10 +44,29 @@ tools/       contract validation scripts (run by `make check`)
 
 ```sh
 make            # cargo build + contract checks + tests
-make test       # cargo test only
+make test       # cargo test (unit + daemon lifecycle, no GNOME needed)
 make check      # xmllint + D-Bus contract check + tests (one command, clean checkout)
-make run-daemon # run the Phase 2 core stub binary
+make run-daemon # run the daemon in the foreground (Ctrl+C stops it)
 ```
+
+`make test` includes process-level checks that spawn the real daemon, kill it
+mid-focus and mid-overtime, restart it and assert the state survived, and that
+`ldd` shows no GNOME/GLib libraries.
+
+## Run the daemon under systemd (Phase 3)
+
+```sh
+make install-daemon       # binary to ~/.local/bin, unit to ~/.config/systemd/user
+systemctl --user enable --now quiet-clock.service
+systemctl --user status quiet-clock.service
+journalctl --user -u quiet-clock.service -f
+```
+
+`make uninstall-daemon` removes the binary and the unit but leaves the data
+directory. The service is deliberately desktop-independent (no GNOME libraries,
+no autostart entry): it starts with the user manager, survives a Shell restart and
+restarts after a crash (`Restart=on-failure`, a clean SIGTERM stop is not
+restarted).
 
 ## Install the extension skeleton (development)
 
@@ -59,8 +84,9 @@ journalctl --user -f -o cat /usr/bin/gnome-shell | grep quiet-clock
 
 Remove it again with `make uninstall-extension`.
 
-Nothing else is installed yet: the daemon and its systemd user unit arrive in
-Phases 3–4 and 6, all of it under the same removable footprint.
+The daemon and its systemd user unit are installed separately with
+`make install-daemon`; the full one-command install (extension + daemon) arrives in
+Phase 6.
 
 ## Troubleshooting
 

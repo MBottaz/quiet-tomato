@@ -5,13 +5,23 @@
 //! its commands, `display` renders the top-bar text and the overtime blink rate.
 //! `persist` keeps the on-disk contract from Phase 1.
 //!
-//! The crate is intentionally GNOME-free, D-Bus-free and file-free so the same core
-//! can later drive other front-ends (e.g. a physical analogue clock).
+//! Phase 3: `storage` loads/saves that contract atomically, `boot` decides whether
+//! persisted timestamps still belong to the running boot, and `engine` wraps the
+//! state machine with persistence for the daemon in `main.rs`.
+//!
+//! The crate is intentionally GNOME-free and D-Bus-free so the same core can later
+//! drive other front-ends (e.g. a physical analogue clock).
 
+pub mod boot;
 pub mod clock;
 pub mod display;
+pub mod engine;
 pub mod persist;
 pub mod state;
+pub mod storage;
+
+#[cfg(test)]
+mod test_support;
 
 /// D-Bus well-known name owned by the daemon on the session bus.
 pub const DBUS_SERVICE_NAME: &str = "org.quietclock.Core";

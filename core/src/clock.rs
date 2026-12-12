@@ -128,4 +128,18 @@ mod tests {
         let second = clock.now_boottime_ms();
         assert!(second >= first, "CLOCK_BOOTTIME must not go backwards");
     }
+
+    #[test]
+    fn boottime_counts_at_least_as_much_as_monotonic() {
+        // The production clock must be CLOCK_BOOTTIME, which keeps counting during
+        // suspend (ISC-22). CLOCK_MONOTONIC stops at suspend, so BOOTTIME is always
+        // >= MONOTONIC; they are equal only until the first suspend. A real
+        // suspend/resume cycle is the Phase 6 manual check.
+        let boottime = read_clock_ms(libc::CLOCK_BOOTTIME).expect("CLOCK_BOOTTIME readable");
+        let monotonic = read_clock_ms(libc::CLOCK_MONOTONIC).expect("CLOCK_MONOTONIC readable");
+        assert!(
+            boottime >= monotonic,
+            "BOOTTIME ({boottime} ms) must include MONOTONIC ({monotonic} ms)"
+        );
+    }
 }
