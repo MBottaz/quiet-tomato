@@ -2,7 +2,7 @@
 name = "quiet-clock-core"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.89"
 description = "Quiet Clock core: state, timekeeping and configuration for the Quiet Clock timer"
 license = "MIT"
 
@@ -18,3 +18,5 @@ path = "src/main.rs"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time"] }
+zbus = { version = "6", features = ["tokio"] }

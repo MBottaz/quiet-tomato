@@ -77,6 +77,9 @@ pub struct Engine<C: Clock> {
     core: Core<C>,
     boot_id: String,
     notices: Vec<Notice>,
+    /// Break whose overtime began during `open` (a phase that ended while the
+    /// daemon was down) and whose `BreakEnded` is still owed to a D-Bus client.
+    startup_notification: Option<u64>,
 }
 
 impl<C: Clock> Engine<C> {
@@ -119,10 +122,28 @@ impl<C: Clock> Engine<C> {
             core: Core::from_persisted(reconciliation.state, clock),
             boot_id,
             notices,
+            startup_notification: None,
         };
-        engine.core.advance_now();
+        // A phase that ended while the daemon was down advances here. When that
+        // transition enters overtime for the first time, the notification is owed
+        // even though the D-Bus service does not exist yet; Phase 4 collects it
+        // through [`Engine::take_startup_notification`]. `advance_now` persists the
+        // claimed flag first, so emitting it later cannot duplicate (ISC-16).
+        if let Transition::OvertimeEntered {
+            break_id,
+            first_time: true,
+        } = engine.core.advance_now()
+        {
+            engine.startup_notification = Some(break_id);
+        }
         engine.save();
         engine
+    }
+
+    /// Break whose overtime began during [`Engine::open`], if its one allowed
+    /// notification has not been emitted yet (ISC-16). `None` after the first call.
+    pub fn take_startup_notification(&mut self) -> Option<u64> {
+        self.startup_notification.take()
     }
 
     /// State machine view (derived state, display text, blink rate) right now.
@@ -414,6 +435,37 @@ mod tests {
         assert_eq!(engine.view().state, State::FocusFinished);
         assert_eq!(engine.view().display, "00:00");
         assert_eq!(store.load().state.state, State::FocusFinished);
+    }
+
+    #[test]
+    fn break_ended_while_down_hands_one_startup_notification() {
+        let temp = TempDir::new("engine-startup-notification");
+        let store = store(&temp);
+        let clock = FakeClock::new(BOOT);
+
+        // Break countdown that ended while nothing was running, never notified.
+        store
+            .save(&PersistedState {
+                version: FORMAT_VERSION,
+                boot_id: BOOT_ID.into(),
+                state: State::BreakRunning,
+                phase_started_boottime_ms: BOOT - 10 * MIN,
+                duration_ms: 5 * MIN,
+                break_id: 4,
+                overtime_notified: false,
+                config: config(),
+            })
+            .unwrap();
+
+        let mut engine = open(&store, &clock);
+        assert_eq!(engine.view().state, State::Overtime);
+        assert!(store.load().state.overtime_notified, "claimed and saved first");
+        assert_eq!(engine.take_startup_notification(), Some(4));
+        assert_eq!(engine.take_startup_notification(), None, "exactly once");
+
+        // A restart now sees the persisted flag and owes nothing.
+        let mut restarted = open(&store, &clock);
+        assert_eq!(restarted.take_startup_notification(), None);
     }
 
     #[test]

@@ -35,7 +35,7 @@ beyond ISC-25 (focus + break durations, whole minutes).
 | 1 | [01-scaffolding-and-contracts.md](../done/01-scaffolding-and-contracts-2026-12-12.md) ✔ 2026-12-12 | Repo layout, D-Bus + persistence contracts, build/test tooling | — (enables all) |
 | 2 | [02-rust-core-state-machine-2026-12-12.md](../done/02-rust-core-state-machine-2026-12-12.md) ✔ 2026-12-12 | Pure state machine, display formatting, fake-clock unit tests | ISC-1–4, 10–12, 14, 15, 17, 19 (rate logic), 21 |
 | 3 | [03-persistence-config-and-daemon-2026-12-12.md](../done/03-persistence-config-and-daemon-2026-12-12.md) ✔ 2026-12-12 | State/config storage, reboot detection, daemon lifecycle | ISC-22–25 (core side), 16 (persisted notified flag) |
-| 4 | [04-dbus-service.md](04-dbus-service.md) | D-Bus API + change signals, integration tests | ISC-5, 7, 8, 16, 20, 23, 25 (over D-Bus) |
+| 4 | [04-dbus-service-2026-12-12.md](../done/04-dbus-service-2026-12-12.md) ✔ 2026-12-12 | D-Bus service (zbus), change-only signals, integration tests | ISC-5, 20, 23, 24 (I; ticked); 7, 8, 16, 25 (I half) |
 | 5 | [05-gnome-extension-ui.md](05-gnome-extension-ui.md) | Top-bar widget, clicks, menu, blink, notification | ISC-5–9, 13, 16, 18–20 |
 | 6 | [06-settings-manual-qa-and-packaging.md](06-settings-manual-qa-and-packaging.md) | Settings window, full manual pass, install/packaging | ISC-9, 13, 18, 19, 22, 25; final ISC sweep |
 

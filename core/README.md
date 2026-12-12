@@ -4,10 +4,11 @@ Rust crate behind Quiet Clock. Deliberately free of GNOME, D-Bus and filesystem
 dependencies in its pure part, so the same core can later drive other front-ends
 (see `docs/ISA-quiet-tomato.md`, Decisions).
 
-## Status (Phase 2)
+## Status (Phase 4)
 
-The timer behaviour exists as pure, clock-injected logic; there is no daemon loop,
-no file I/O and no D-Bus yet.
+Timer logic, persistence, the daemon loop and the `org.quietclock.Core` D-Bus
+service all exist. The crate is GNOME-free; only the `dbus` module (and `main.rs`)
+know about zbus/tokio. The GNOME extension is Phase 5.
 
 | File | Contents |
 |---|---|
@@ -16,7 +17,11 @@ no file I/O and no D-Bus yet.
 | `src/state.rs` | Five state names plus `Core`: commands `start_focus` / `start_break` / `end_break` / `set_config`, derivation `state_at` / `view`, `Transition`, `View`. |
 | `src/display.rs` | Pure formatting (`HH:MM`, `MM`, `+MM:SS`, round-up/floor) and `blink_hz` (0.5/1/2 Hz). |
 | `src/persist.rs` | The `state.json` contract types (`PersistedState`, `Config`), defaults 25/5, validation and load rules. |
-| `src/main.rs` | `quiet-clock-daemon` stub, now exercising the core; Phase 3 turns it into the real daemon. |
+| `src/storage.rs` | Atomic load/save of `state.json` (`StateStore`), total loading (never panics), `QUIET_CLOCK_DATA_DIR`. |
+| `src/boot.rs` | Boot identity and the reboot rule (`needs_reset`, `reconcile`), ISC-24. |
+| `src/engine.rs` | Persistence facade: load → reboot check → advance → save; save-before-return ordering (`BreakEnded`, ISC-16). |
+| `src/dbus.rs` | zbus service: methods, change-only `StateChanged`, single `BreakEnded`, 1 s loop. |
+| `src/main.rs` | `quiet-clock-daemon`: opens the engine, serves D-Bus, stops on SIGTERM/SIGINT. |
 
 ## Using the core
 
@@ -28,15 +33,29 @@ no file I/O and no D-Bus yet.
 - Reads (`state_now`, `view`, `display_at`) derive everything from
   `phase_started_boottime_ms` + `duration_ms`; time passing never needs a tick.
 - `advance(now)` materializes time-driven transitions (`FocusFinished`,
-  `OvertimeEntered { break_id, first_time }`). On its 1 s loop the daemon calls it;
-  when `first_time` is true it must persist `overtime_notified` before emitting
-  `BreakEnded` (ISC-16).
+  `OvertimeEntered { break_id, first_time }`). `Engine::advance()` persists first
+  and returns the transition; `dbus::serve` emits `BreakEnded` only for `first_time`
+  (ISC-16). A break that ended while the daemon was down is carried by
+  `Engine::take_startup_notification()` and emitted right after the bus name exists.
+- `Engine::view()` is the one derived view every reply/signal uses, so the
+  extension never computes time.
 
-## Planned modules
+## D-Bus
 
-- Phase 3: `storage.rs` (atomic load/save), `boot.rs` (boot id / reboot reset), real
-  daemon loop in `main.rs`.
-- Phase 4: `dbus.rs` (service per `dbus/org.quietclock.Core.xml`).
+`dbus::serve(engine)` owns `org.quietclock.Core` and returns only on SIGTERM/SIGINT.
+It must be run on a tokio runtime (the binary uses `#[tokio::main]`). zbus 6 was
+chosen over rustbus because the `#[zbus::interface]` macro generates the service,
+introspection and client proxies from one declaration, and it is pure Rust (no
+libdbus), keeping the "no GNOME libraries" `ldd` check true. The crate therefore
+needs Rust 1.89.
+
+Integration tests (`tests/dbus_service.rs`) start a private `dbus-daemon` per test,
+so they never touch the real session bus and run in parallel with `cargo test`.
+
+## Next phase
+
+Phase 5 (`../extension/`) consumes this service: `Gio.DBusProxy`, render
+`StateChanged`, forward clicks, blink and notify.
 
 ## Persistence
 

@@ -9,11 +9,15 @@
 //! persisted timestamps still belong to the running boot, and `engine` wraps the
 //! state machine with persistence for the daemon in `main.rs`.
 //!
-//! The crate is intentionally GNOME-free and D-Bus-free so the same core can later
-//! drive other front-ends (e.g. a physical analogue clock).
+//! Phase 4: `dbus` exports that engine as `org.quietclock.Core` on the session bus,
+//! with change-only `StateChanged` signals and one `BreakEnded` per break.
+//!
+//! The crate is intentionally GNOME-free, and only `dbus` knows about D-Bus, so the
+//! same core can later drive other front-ends (e.g. a physical analogue clock).
 
 pub mod boot;
 pub mod clock;
+pub mod dbus;
 pub mod display;
 pub mod engine;
 pub mod persist;

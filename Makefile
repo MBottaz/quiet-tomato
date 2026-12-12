@@ -1,8 +1,10 @@
-# Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon)
+# Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon, Phase 4 D-Bus)
 #
 #   make            build the core and validate the contracts
-#   make test       run the Rust unit + daemon lifecycle tests
+#   make test       run the Rust unit, daemon lifecycle and D-Bus tests
 #   make check      validate D-Bus XML + persistence contract + tests
+#   make demo       drive the real daemon with gdbus on a private bus
+#   make run-daemon          run the daemon on your session bus
 #   make install-extension   copy the extension into the local extensions dir
 #   make install-daemon      install the daemon binary + systemd user unit
 #
@@ -19,14 +21,14 @@ RELEASE_BIN := core/target/release/quiet-clock-daemon
 BIN_DIR := $(HOME)/.local/bin
 USER_UNIT_DIR := $(HOME)/.config/systemd/user
 
-.PHONY: all build test check check-dbus fmt lint run-daemon \
+.PHONY: all build test check check-dbus demo fmt lint run-daemon \
         install-extension uninstall-extension install-daemon uninstall-daemon \
         clean help
 
 all: build check
 
 help:
-	@sed -n '2,9p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '2,11p' Makefile | sed 's/^# \{0,1\}//'
 
 build:
 	$(CARGO) build --manifest-path $(CARGO_MANIFEST)
@@ -40,6 +42,10 @@ check: check-dbus test
 check-dbus:
 	xmllint --noout dbus/org.quietclock.Core.xml
 	python3 tools/check-dbus-xml.py
+
+# Self-contained showcase: private session bus, throwaway data dir, real daemon.
+demo: build
+	./tools/demo.sh
 
 # Optional: needs rustfmt/clippy, which are not part of a plain distro cargo.
 fmt:

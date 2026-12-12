@@ -11,7 +11,7 @@ rates it receives and forwards clicks.
 | Bus name | `org.quietclock.Core` |
 | Object path | `/org/quietclock/Core` |
 | Interface | `org.quietclock.Core` |
-| Implementation | Phase 4 (`core/src/dbus.rs`) |
+| Implementation | Phase 4, `core/src/dbus.rs` (zbus 6), owned by `quiet-clock-daemon` |
 
 Rust mirrors these constants in `core/src/lib.rs`
 (`DBUS_SERVICE_NAME`, `DBUS_OBJECT_PATH`, `DBUS_INTERFACE_NAME`).
@@ -82,7 +82,13 @@ the extension may use it to correlate, but must not react twice to the same id.
 - Commands are idempotent from the client's point of view: repeated clicks during a
   countdown change nothing and emit nothing (ISC-8).
 
-## Quick manual check (once Phase 4 exists)
+## Quick manual check (Phase 4 is implemented)
+
+```sh
+make demo   # private bus, throwaway state, ends in ~4 s
+```
+
+Against your real session bus (`make run-daemon` first):
 
 ```sh
 gdbus introspect --session \

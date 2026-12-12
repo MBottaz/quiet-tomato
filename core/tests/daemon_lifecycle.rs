@@ -6,110 +6,22 @@
 //! re-check of ISC-23 arrives with Phase 4.
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 use quiet_clock_core::clock::{BoottimeClock, Clock};
 use quiet_clock_core::engine::Engine;
 use quiet_clock_core::persist::{Config, PersistedState, FORMAT_VERSION};
 use quiet_clock_core::state::State;
-use quiet_clock_core::storage::StateStore;
 
-/// Time the daemon gets to load, normalize and write the state file.
-const STARTUP_GRACE: Duration = Duration::from_millis(500);
-/// Upper bound for "the daemon should have exited by now".
-const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+mod support;
+
+use support::{Daemon, TempDir, STARTUP_GRACE};
 
 const MIN: u64 = 60_000;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-struct TempDir {
-    path: PathBuf,
-}
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "quiet-clock-it-{label}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("temp dir");
-        Self { path }
-    }
-
-    fn path(&self) -> &std::path::Path {
-        &self.path
-    }
-
-    fn store(&self) -> StateStore {
-        StateStore::new(&self.path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
-/// Child process guard: always reaped, even if an assertion panics.
-struct Daemon {
-    child: Child,
-}
-
-impl Daemon {
-    fn start(dir: &TempDir) -> Self {
-        let child = Command::new(env!("CARGO_BIN_EXE_quiet-clock-daemon"))
-            .env("QUIET_CLOCK_DATA_DIR", dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the daemon binary starts");
-        Self { child }
-    }
-
-    fn terminate_gracefully(&mut self) -> ExitStatus {
-        // SIGTERM is what systemd sends on `systemctl --user stop`.
-        // SAFETY: plain syscall on a pid we own.
-        let rc = unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
-        assert_eq!(rc, 0, "kill(SIGTERM) should succeed");
-        self.wait()
-    }
-
-    fn kill_hard(&mut self) -> ExitStatus {
-        // Simulates a crash: no chance to clean up.
-        self.child.kill().expect("kill -9 should succeed");
-        self.wait()
-    }
-
-    fn wait(&mut self) -> ExitStatus {
-        let deadline = Instant::now() + EXIT_TIMEOUT;
-        loop {
-            if let Some(status) = self.child.try_wait().expect("try_wait") {
-                return status;
-            }
-            if Instant::now() >= deadline {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-                panic!("daemon did not exit within {EXIT_TIMEOUT:?}");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
 
 fn running_boot_id() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -161,7 +73,7 @@ fn overtime(started_ms: u64, minutes: u64, break_id: u64) -> PersistedState {
 #[test]
 fn daemon_creates_the_state_file_and_stops_cleanly_on_sigterm() {
     let temp = TempDir::new("sigterm");
-    let mut daemon = Daemon::start(&temp);
+    let mut daemon = Daemon::start_isolated(temp.path());
     std::thread::sleep(STARTUP_GRACE);
 
     assert!(
@@ -185,7 +97,7 @@ fn isc23_focus_survives_a_crash_with_the_same_remaining_time() {
     let fixture = focus(started, 25, Config::new(30, 6).unwrap());
     temp.store().save(&fixture).expect("fixture saved");
 
-    let mut daemon = Daemon::start(&temp);
+    let mut daemon = Daemon::start_isolated(temp.path());
     std::thread::sleep(STARTUP_GRACE);
     let status = daemon.kill_hard();
     assert!(!status.success(), "SIGKILL cannot exit successfully");
@@ -212,7 +124,7 @@ fn isc23_overtime_survives_a_crash_and_keeps_the_notification_flag() {
         .save(&overtime(started, 5, 3))
         .expect("fixture saved");
 
-    let mut daemon = Daemon::start(&temp);
+    let mut daemon = Daemon::start_isolated(temp.path());
     std::thread::sleep(STARTUP_GRACE);
     daemon.kill_hard();
 
@@ -251,7 +163,7 @@ fn isc24_reboot_starts_idle_and_keeps_the_config() {
     };
     temp.store().save(&fixture).expect("fixture saved");
 
-    let mut daemon = Daemon::start(&temp);
+    let mut daemon = Daemon::start_isolated(temp.path());
     std::thread::sleep(STARTUP_GRACE);
     let status = daemon.terminate_gracefully();
     assert!(status.success());

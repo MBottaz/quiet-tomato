@@ -30,7 +30,7 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-2 (U): Break shows `MM` under one hour, `HH:MM` otherwise.
 - [x] ISC-3 (U): Countdowns round up to the next whole minute.
 - [x] ISC-4 (U): Seconds appear only in overtime.
-- [ ] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
+- [x] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
 - [ ] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
 
 **Input**
@@ -51,13 +51,13 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
 - [ ] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
 - [ ] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
-- [ ] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
+- [x] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
 
 **Reliability**
 - [x] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
 - [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux.
-- [ ] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
-- [ ] ISC-24 (I): After a reboot, the clock starts in Idle.
+- [x] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
+- [x] ISC-24 (I): After a reboot, the clock starts in Idle.
 
 **Configuration**
 - [ ] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist.
@@ -163,3 +163,33 @@ Append changes here with date and reason, and update the affected criteria.
   Phase 6 **M** check. ISC-23/24/25 are proven at process level (spawn, SIGKILL,
   restart, reboot fixture) but stay unticked until their **I** checks over D-Bus in
   Phase 4, as the ISA requires.
+
+2026-12-12 (Phase 4 — D-Bus service):
+- Transport: zbus 6 (async, tokio runtime) instead of rustbus. The
+  `#[zbus::interface]` macro produces the service, the introspection data and the
+  test client proxy from one declaration, and zbus is pure Rust, so the daemon still
+  links no libdbus/GLib and the Phase 3 `ldd` check keeps passing. Cost: the crate's
+  minimum Rust is now 1.89 (distro 1.100 is installed).
+- The daemon now **requires** a session bus: if `DBUS_SESSION_BUS_ADDRESS` is
+  missing, another process owns `org.quietclock.Core`, or the connection closes
+  (a full session restart), it exits non-zero and `Restart=on-failure` retries.
+  Single-instance behaviour is the bus name itself.
+- Signal semantics are enforced in one place: `CoreService` keeps the last published
+  `View` and emits `StateChanged` only when `(state, display, blink_hz)` actually
+  changed. Commands compare after mutating; the 1 s loop compares after `advance()`.
+  This is what makes focus ~once/minute and overtime once/second (ISC-5) without the
+  extension filtering anything.
+- `SetConfig` validates before touching state or disk; invalid values return
+  `org.quietclock.Core.Error.InvalidConfig` and emit nothing.
+- A break whose overtime began while the daemon was down is not lost: `Engine::open`
+  still claims and persists `overtime_notified` first (ISC-16 ordering), and carries
+  the owed `break_id` in `take_startup_notification()`, which `serve` emits once the
+  bus name exists. A normal restart in overtime owes nothing.
+- Integration tests start a private `dbus-daemon` per test, so `cargo test` is
+  parallel-safe and never talks to the developer's session bus. They compare the
+  live introspection XML against `dbus/org.quietclock.Core.xml` member by member.
+- Ticked ISC-5, ISC-20, ISC-23 and ISC-24: their **I** checks now pass over a real
+  bus. ISC-7/8/16/25 **I** halves pass and are recorded in the Phase 4 file; they stay
+  unticked until their **M** checks in Phases 5–6, per the ISA rule.
+- Added `make demo` (`tools/demo.sh`): a private bus, a throwaway data directory and
+  a seeded break ending in two seconds, driven by plain `gdbus` calls.
