@@ -126,9 +126,13 @@ make install-extension    # copy extension/ into ~/.local/share/gnome-shell/exte
 gnome-extensions enable quiet-clock@quietclock.org
 ```
 
-On Wayland, a **newly installed extension directory** (or changed extension
-JavaScript) may need one logout/login before the Shell loads it. Settings changes
-do not need a reload: the preferences window is a fresh process each time.
+`make install-daemon` restarts an already-running service after replacing the
+binary, so the new daemon code takes effect immediately (state is reloaded from
+`state.json`, ISC-23). On Wayland, a **newly installed extension directory** — or
+any changed extension JavaScript/CSS — needs one logout/login before the Shell
+loads it; re-enabling the extension is not enough because GJS caches the module.
+Settings changes do not need a reload: the preferences window is a fresh process
+each time.
 
 Settings also has a **Timer daemon** group with a status row and **Start**,
 **Stop** and **Restart** buttons. They call `systemctl --user <action>
@@ -219,6 +223,15 @@ bus; check the unit first, then the state file, then the Shell log. Use
 - `cargo: command not found` → install the Rust toolchain (`cargo`, `rustc`).
 - `make check` fails on `import gi` → install `python3-gobject`.
 - `make check` fails on `gjs` → install the `gjs` package (normally part of GNOME).
+- **The UI shows an older build** (for example no red focus background, or a
+  break display in minutes only) → the installed files or the running daemon are
+  stale. Compare `stat` times and hashes of
+  `~/.local/share/gnome-shell/extensions/quiet-clock@quietclock.org/` and
+  `~/.local/bin/quiet-clock-daemon` with the checkout, then run
+  `make install-extension` and `make install-daemon` (which now restarts the
+  service). Log out and back in on Wayland to reload the extension JavaScript and
+  CSS. Check with `systemctl --user status quiet-clock.service` that the process
+  start time is recent.
 - The panel shows `--:--` → the extension is loaded but `org.quietclock.Core` is
   not on the session bus. Start the daemon (Settings → **Timer daemon → Start**,
   `systemctl --user start quiet-clock.service`, or `make run-daemon`); the

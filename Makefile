@@ -73,8 +73,10 @@ install: install-daemon install-extension
 	-systemctl --user enable --now quiet-clock.service
 	-gnome-extensions enable $(UUID)
 	@echo
-	@echo "Installed. On Wayland a new extension directory is only picked up after"
-	@echo "one logout/login; after that the top bar shows the timer and Settings works."
+	@echo "Installed. The daemon was restarted if it was already running."
+	@echo "On Wayland a new extension directory (or changed extension JavaScript/CSS)"
+	@echo "is only picked up after one logout/login; after that the top bar shows the"
+	@echo "timer and Settings works."
 	@echo "Uninstall with: make uninstall"
 
 uninstall: uninstall-extension uninstall-daemon
@@ -86,7 +88,9 @@ install-daemon:
 	install -Dm755 $(RELEASE_BIN) $(BIN_DIR)/quiet-clock-daemon
 	install -Dm644 core/systemd/quiet-clock.service $(USER_UNIT_DIR)/quiet-clock.service
 	systemctl --user daemon-reload
+	-systemctl --user try-restart quiet-clock.service
 	@echo "Installed $(BIN_DIR)/quiet-clock-daemon and $(USER_UNIT_DIR)/quiet-clock.service"
+	@echo "An already-running service was restarted with the new binary."
 	@echo "Enable with: systemctl --user enable --now quiet-clock.service"
 
 uninstall-daemon:
@@ -100,7 +104,8 @@ install-extension:
 	install -m 644 $(EXT_FILES) $(EXT_DIR)/
 	@echo "Installed to $(EXT_DIR)"
 	@echo "Enable with: gnome-extensions enable $(UUID)"
-	@echo "Settings: right click the top bar → Settings (durations + Reset timer)."
+	@echo "If it was already enabled, log out/in on Wayland to load changed JavaScript/CSS."
+	@echo "Settings: right click the top bar → Settings (durations, Reset, daemon controls)."
 
 uninstall-extension:
 	rm -rf $(EXT_DIR)

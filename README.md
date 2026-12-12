@@ -67,9 +67,11 @@ From a checkout of this repository:
 make install
 ```
 
-`make install` builds the daemon, installs both halves and enables them. On
-Wayland, a newly installed extension is only picked up after one logout/login;
-after that the top bar shows the timer.
+`make install` builds the daemon, installs both halves and enables them. It also
+restarts the daemon if it was already running, so updated daemon code takes effect
+immediately. On Wayland, a newly installed extension — or changed extension
+JavaScript/CSS — is only picked up after one logout/login; after that the top bar
+shows the timer.
 
 To remove everything, including the state and settings directory:
 
