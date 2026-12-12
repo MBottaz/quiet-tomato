@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Quiet Clock core D-Bus contract, v1 (Phase 1).
+
+  Well-known name : org.quietclock.Core
+  Object path     : /org/quietclock/Core
+  Interface       : org.quietclock.Core
+  Bus             : session
+
+  Documentation   : dbus/README.md
+  Implementation  : Phase 4 (core/src/dbus.rs, zbus/rustbus)
+-->
+<node name="/org/quietclock/Core">
+  <interface name="org.quietclock.Core">
+
+    <!-- Derived state at call time. The extension never computes time itself. -->
+    <method name="GetState">
+      <arg name="state" type="s" direction="out">
+        <annotation name="org.gtk.GDBus.DocString" value="One of Idle, FocusRunning, FocusFinished, BreakRunning, Overtime."/>
+      </arg>
+      <arg name="display" type="s" direction="out">
+        <annotation name="org.gtk.GDBus.DocString" value="Top-bar text at call time, e.g. 00:25 or +02:13."/>
+      </arg>
+      <arg name="blink_hz" type="d" direction="out">
+        <annotation name="org.gtk.GDBus.DocString" value="Overtime blink rate: 0.0 when not in overtime, else 0.5, 1.0 or 2.0."/>
+      </arg>
+    </method>
+
+    <!-- Commands. No-ops while a countdown is running (ISC-8). -->
+    <method name="StartFocus">
+      <annotation name="org.gtk.GDBus.DocString" value="From Idle, FocusFinished or Overtime: start a focus phase. No-op while focus or break counts down."/>
+    </method>
+    <method name="StartBreak">
+      <annotation name="org.gtk.GDBus.DocString" value="From FocusFinished: start a break phase. No-op in any other state."/>
+    </method>
+    <method name="EndBreak">
+      <annotation name="org.gtk.GDBus.DocString" value="From BreakRunning or Overtime: end the break by starting a focus phase. Equivalent to StartFocus."/>
+    </method>
+
+    <method name="GetConfig">
+      <arg name="focus_minutes" type="u" direction="out"/>
+      <arg name="break_minutes" type="u" direction="out"/>
+    </method>
+
+    <method name="SetConfig">
+      <arg name="focus_minutes" type="u" direction="in"/>
+      <arg name="break_minutes" type="u" direction="in"/>
+      <annotation name="org.gtk.GDBus.DocString" value="Validates whole minutes >= 1, persists, then emits StateChanged (Idle display may change). Invalid values return org.quietclock.Core.Error.InvalidConfig and change nothing."/>
+    </method>
+
+    <!-- Emitted on every transition and whenever display/blink rate changes. -->
+    <signal name="StateChanged">
+      <arg name="state" type="s"/>
+      <arg name="display" type="s"/>
+      <arg name="blink_hz" type="d"/>
+    </signal>
+
+    <!-- Emitted exactly once per break, when overtime begins (ISC-16). -->
+    <signal name="BreakEnded">
+      <arg name="break_id" type="t"/>
+    </signal>
+
+  </interface>
+</node>

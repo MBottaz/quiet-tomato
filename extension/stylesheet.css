@@ -1,0 +1,8 @@
+/* Quiet Clock — Phase 1 skeleton.
+ *
+ * Tabular figures keep every digit the same width, so the panel never shifts
+ * when the text changes (ISC-6). Nothing else is styled yet.
+ */
+.quiet-clock-label {
+  font-feature-settings: "tnum" 1;
+}

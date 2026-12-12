@@ -1,0 +1,104 @@
+# Quiet Clock: Ideal State Artifact v0.2
+
+## Ideal State
+
+A focus timer in the GNOME top bar that behaves like a small, quiet digital instrument, not a productivity app. It borrows Pomodoro's focus and break rhythm, but what matters is how it handles transitions, and the user is always in control of them.
+
+While I focus, it nearly disappears: a few digits that never invite checking. When focus ends, it just waits, because I may be deep in something and want to continue. When I choose to rest, one click starts the break.
+
+When the break ends, it asks for my attention, once by notification and then persistently in the top bar. It keeps counting so I can see how long I have really been away, and grows more urgent the longer I stay. One click takes me back to work.
+
+It should be small enough to forget while working and useful enough to notice when it matters.
+
+Later, the same timer will drive a physical analogue clock: hands on a dial, distinct looks for focus and break, a blinking green overtime light and physical buttons.
+
+## Constraints
+
+- Rust owns state, timekeeping and configuration, in a background process with no GNOME dependency.
+- The GNOME Shell extension is a thin GJS client over D-Bus: display, input, menu, blink and notification.
+- Top bar shows the timer only: no labels, icons, progress bars or other decoration.
+- No floating windows (except Settings), overlays, sounds or animation other than the overtime blink.
+- No gamification, statistics, history, forced cycles, cloud, accounts or network.
+- Add no settings beyond the ones in ISC-25.
+
+## Ideal State Criteria
+
+Checks: **U** = core unit test with a fake clock; **I** = integration test over D-Bus; **M** = manual check in GNOME. Tick a box only when its check passes.
+
+**Display** (`HH`, `MM`, `SS` are zero-padded)
+- [ ] ISC-1 (U): Focus shows `HH:MM`, including under one hour (10 min left = `00:10`).
+- [ ] ISC-2 (U): Break shows `MM` under one hour, `HH:MM` otherwise.
+- [ ] ISC-3 (U): Countdowns round up to the next whole minute.
+- [ ] ISC-4 (U): Seconds appear only in overtime.
+- [ ] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
+- [ ] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
+
+**Input**
+- [ ] ISC-7 (I, M): One left click starts focus from Idle, break from Focus Finished, and focus from Overtime, without opening a menu.
+- [ ] ISC-8 (I, M): Left click does nothing while focus or break is counting down.
+- [ ] ISC-9 (M): Right click opens a menu with Settings, plus "End break" during a break. "End break" starts focus.
+
+**States**
+- [ ] ISC-10 (U): Idle shows the configured focus duration and does not count.
+- [ ] ISC-11 (U): Starting focus counts down the focus duration.
+- [ ] ISC-12 (U): At zero, focus becomes Focus Finished, stays at `00:00` and waits indefinitely.
+- [ ] ISC-13 (M): Focus completion has no notification, sound, blink or color change.
+- [ ] ISC-14 (U): Starting a break counts down the break duration.
+- [ ] ISC-15 (U): At zero, break becomes Overtime.
+
+**Overtime**
+- [ ] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
+- [ ] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
+- [ ] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
+- [ ] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
+- [ ] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
+
+**Reliability**
+- [ ] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
+- [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux.
+- [ ] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
+- [ ] ISC-24 (I): After a reboot, the clock starts in Idle.
+
+**Configuration**
+- [ ] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist.
+
+## Decisions
+
+Append changes here with date and reason, and update the affected criteria.
+
+2026-12-12:
+- GNOME first, with no separate app window; a reusable Rust core keeps the hardware path open.
+- Left click starts the next phase, for a minimal workflow.
+- Overtime shows seconds as a deliberately visible signal; elsewhere they are distraction.
+- Blink rate is capped at 2 Hz to stay under the 3 flashes per second accessibility limit.
+- Assumed: Idle shows the focus duration, giving the first click a target.
+- Assumed: reboot resets to Idle, to keep persistence simple.
+- Deferred: longer breaks and notification sound.
+
+2026-12-12 (Phase 1 — scaffolding and contracts):
+- Identity: D-Bus well-known name and interface `org.quietclock.Core`, object path
+  `/org/quietclock/Core`, session bus. Extension UUID `quiet-clock@quietclock.org`
+  (local-only placeholder; rename before any public release). Bush path and UUID are
+  contracts for Phases 4–6.
+- Footprint: everything the project installs stays in one removable place. Runtime
+  data lives in `~/.local/share/quiet-clock/` (no XDG config split, no GSettings),
+  overridable with `QUIET_CLOCK_DATA_DIR` for tests. Local install only, no tarball
+  or extensions.gnome.org submission for now (Open Questions 2 and 5).
+- Persistence: one pretty-printed JSON file `state.json`, format v1, holding state
+  and config together: `version`, `boot_id`, `state`, `phase_started_boottime_ms`,
+  `duration_ms`, `break_id`, `overtime_notified`, `config{focus_minutes,break_minutes}`.
+  Strict parsing (unknown fields/states and 0-minute configs are rejected), atomic
+  writes in Phase 3. Rationale and load rules: `docs/persistence-format.md`.
+- State vocabulary is shared verbatim by the Rust enum, JSON and D-Bus:
+  `Idle | FocusRunning | FocusFinished | BreakRunning | Overtime`.
+- `StateChanged` carries `blink_hz` in addition to state and display, so the
+  extension re-arms the blink at the 15:00 / 30:00 thresholds without computing
+  rates itself (supports ISC-18/19).
+- Config changes during a phase take effect from the next phase: the duration is
+  snapshotted into `duration_ms` at phase start.
+- Toolchain: distro Rust 1.100 (Fedora 45); `rustfmt`/`clippy` are optional targets
+  (`make fmt` / `make lint`). Minimum GNOME: 51 (installed 51.1), `shell-version: ["51"]`.
+- GNOME 51 requires status-area items to be a `PanelMenu.Button`; a bare `St.Label`
+  is rejected by `Main.panel.addToStatusArea`.
+- Open Question 4: a real suspend/resume cycle is acceptable and is checked in the
+  Phase 6 manual pass.

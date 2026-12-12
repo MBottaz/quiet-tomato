@@ -1,0 +1,97 @@
+# D-Bus contract — `org.quietclock.Core`
+
+Date: 2026-12-12 · Contract version: 1 · Machine-readable source: [`org.quietclock.Core.xml`](org.quietclock.Core.xml)
+
+The Rust daemon owns this name on the **session bus**; the GNOME extension is a thin
+client. All timekeeping lives in the core: the extension only renders the strings and
+rates it receives and forwards clicks.
+
+| Item | Value |
+|---|---|
+| Bus name | `org.quietclock.Core` |
+| Object path | `/org/quietclock/Core` |
+| Interface | `org.quietclock.Core` |
+| Implementation | Phase 4 (`core/src/dbus.rs`) |
+
+Rust mirrors these constants in `core/src/lib.rs`
+(`DBUS_SERVICE_NAME`, `DBUS_OBJECT_PATH`, `DBUS_INTERFACE_NAME`).
+
+## State vocabulary
+
+One vocabulary, verbatim, everywhere (JSON, D-Bus, Rust enum):
+`Idle | FocusRunning | FocusFinished | BreakRunning | Overtime`.
+
+## Methods
+
+### `GetState() → (s state, s display, d blink_hz)`
+
+Derived values **at call time**, so the extension never computes time itself.
+`display` is the exact top-bar text (`00:25`, `45`, `+00:00`, …).
+`blink_hz` is `0.0` outside overtime, otherwise `0.5`, `1.0` or `2.0`
+(the rate the extension should blink at right now).
+
+### `StartFocus()`
+
+Idle → focus. FocusFinished → focus. Overtime → focus (also stops the blink, ISC-20).
+No-op while focus or break is counting down (ISC-8), and a no-op in `BreakRunning`
+(ending a break early is `EndBreak`).
+
+### `StartBreak()`
+
+FocusFinished → break. No-op in every other state.
+
+### `EndBreak()`
+
+`BreakRunning` or `Overtime` → focus. Defined as equivalent to `StartFocus`, so a
+redundant double click is harmless.
+
+### `GetConfig() → (u focus_minutes, u break_minutes)`
+
+Current persisted configuration.
+
+### `SetConfig(u focus_minutes, u break_minutes)`
+
+Whole minutes, each ≥ 1. Validates, persists, then emits `StateChanged` (the Idle
+display follows the new focus duration). Invalid values are rejected without side
+effects via the error `org.quietclock.Core.Error.InvalidConfig` (ISA constraint: no
+settings beyond these two, ISC-25).
+
+## Signals
+
+### `StateChanged(s state, s display, d blink_hz)`
+
+Emitted on every state transition **and** whenever `display` or `blink_hz` changes.
+The daemon re-evaluates internally once per second and emits only on change, which is
+what satisfies ISC-5: outside overtime that is roughly once a minute, in overtime once
+per second. The extension renders the latest signal after one initial `GetState()`.
+
+### `BreakEnded(t break_id)`
+
+Emitted **exactly once** per break, at the moment overtime begins, after the
+`overtime_notified` flag has been persisted (persist first, then emit, so a crash can
+never produce a second notification). Restarting the daemon or GNOME Shell in overtime
+must not fire it again (ISC-16). `break_id` is the incrementing id from `state.json`;
+the extension may use it to correlate, but must not react twice to the same id.
+
+## Invariants kept by the daemon
+
+- No signal is emitted when nothing observable changed (ISC-5).
+- Focus completion emits only a `StateChanged` with `display = "00:00"`: no
+  `BreakEnded`, no `blink_hz` (ISC-13).
+- `blink_hz > 0` if and only if `state == "Overtime"` (ISC-18/19/20).
+- Commands are idempotent from the client's point of view: repeated clicks during a
+  countdown change nothing and emit nothing (ISC-8).
+
+## Quick manual check (once Phase 4 exists)
+
+```sh
+gdbus introspect --session \
+  --dest org.quietclock.Core \
+  --object-path /org/quietclock/Core
+
+gdbus call --session --dest org.quietclock.Core \
+  --object-path /org/quietclock/Core \
+  --method org.quietclock.Core.GetState
+
+gdbus monitor --session --dest org.quietclock.Core
+```

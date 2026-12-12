@@ -1,0 +1,12 @@
+# Build output
+/core/target/
+
+# Python bytecode (tools/)
+__pycache__/
+
+# Packaged extension zips
+*.zip
+
+# Editor / OS noise
+*~
+.DS_Store

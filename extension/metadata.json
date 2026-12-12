@@ -1,0 +1,8 @@
+{
+  "uuid": "quiet-clock@quietclock.org",
+  "name": "Quiet Clock",
+  "description": "A quiet focus timer in the top bar: few digits, one click, no fuss.",
+  "shell-version": ["51"],
+  "session-modes": ["user"],
+  "version-name": "0.1.0"
+}
