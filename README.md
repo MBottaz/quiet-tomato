@@ -4,8 +4,10 @@ A quiet focus timer for the GNOME top bar: a few digits that never invite checki
 one left click to start focus, one to rest, and a single notification when the break
 ends. Full specification: [`docs/ISA-quiet-tomato.md`](docs/ISA-quiet-tomato.md).
 
-> **Status: Phase 1 (scaffolding).** The contracts and the skeleton exist and build;
-> there is no timer behaviour yet. See [`docs/todo/`](docs/todo/) for the plan.
+> **Status: Phase 2 (core state machine).** The timer logic, display formatting and
+> blink rates exist and are tested as a pure Rust library with a fake clock. There is
+> no daemon loop, D-Bus service or real UI yet. See [`docs/todo/`](docs/todo/) for the
+> remaining plan.
 
 ## Layout
 
@@ -38,7 +40,7 @@ tools/       contract validation scripts (run by `make check`)
 make            # cargo build + contract checks + tests
 make test       # cargo test only
 make check      # xmllint + D-Bus contract check + tests (one command, clean checkout)
-make run-daemon # run the Phase 1 stub binary
+make run-daemon # run the Phase 2 core stub binary
 ```
 
 ## Install the extension skeleton (development)

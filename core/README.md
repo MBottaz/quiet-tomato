@@ -4,22 +4,38 @@ Rust crate behind Quiet Clock. Deliberately free of GNOME, D-Bus and filesystem
 dependencies in its pure part, so the same core can later drive other front-ends
 (see `docs/ISA-quiet-tomato.md`, Decisions).
 
-## Status (Phase 1)
+## Status (Phase 2)
 
-No timer logic yet. Present:
+The timer behaviour exists as pure, clock-injected logic; there is no daemon loop,
+no file I/O and no D-Bus yet.
 
 | File | Contents |
 |---|---|
 | `src/lib.rs` | Identities shared with D-Bus and storage (service name, path, interface, data dir, file name). |
-| `src/state.rs` | The five state names as a serde enum, with helpers `is_counting_down()` / `is_overtime()`. |
+| `src/clock.rs` | `Clock` trait, `BoottimeClock` (`CLOCK_BOOTTIME`), test-only `FakeClock`. |
+| `src/state.rs` | Five state names plus `Core`: commands `start_focus` / `start_break` / `end_break` / `set_config`, derivation `state_at` / `view`, `Transition`, `View`. |
+| `src/display.rs` | Pure formatting (`HH:MM`, `MM`, `+MM:SS`, round-up/floor) and `blink_hz` (0.5/1/2 Hz). |
 | `src/persist.rs` | The `state.json` contract types (`PersistedState`, `Config`), defaults 25/5, validation and load rules. |
-| `src/main.rs` | `quiet-clock-daemon` stub; Phase 3 turns it into the real daemon. |
+| `src/main.rs` | `quiet-clock-daemon` stub, now exercising the core; Phase 3 turns it into the real daemon. |
+
+## Using the core
+
+- `Core::new(config, BoottimeClock::new())` starts Idle. `Core::from_persisted(record,
+  clock)` restarts a phase (Phase 3 adds the boot-id check first) and
+  `to_persisted(boot_id)` renders the record.
+- Commands decide on the *derived* state at the clock's current time and are no-ops
+  where the ISA forbids a transition (ISC-8).
+- Reads (`state_now`, `view`, `display_at`) derive everything from
+  `phase_started_boottime_ms` + `duration_ms`; time passing never needs a tick.
+- `advance(now)` materializes time-driven transitions (`FocusFinished`,
+  `OvertimeEntered { break_id, first_time }`). On its 1 s loop the daemon calls it;
+  when `first_time` is true it must persist `overtime_notified` before emitting
+  `BreakEnded` (ISC-16).
 
 ## Planned modules
 
-- Phase 2: `clock.rs` (`CLOCK_BOOTTIME` trait + fake clock), state machine in
-  `state.rs`, `display.rs` (formatting, blink rate).
-- Phase 3: `storage.rs` (atomic load/save), `boot.rs` (boot id / reboot reset).
+- Phase 3: `storage.rs` (atomic load/save), `boot.rs` (boot id / reboot reset), real
+  daemon loop in `main.rs`.
 - Phase 4: `dbus.rs` (service per `dbus/org.quietclock.Core.xml`).
 
 ## Persistence

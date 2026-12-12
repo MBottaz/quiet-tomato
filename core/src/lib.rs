@@ -1,11 +1,15 @@
 //! Quiet Clock core library.
 //!
-//! Phase 1 scaffolding: identities and the persistence contract only.
-//! No timer logic yet — that arrives in Phase 2 (`clock`, `state`, `display`).
+//! Phase 2: the full timer behaviour as pure, clock-injected logic. `clock` reads
+//! `CLOCK_BOOTTIME` (or serves a fake clock in tests), `state` holds the machine and
+//! its commands, `display` renders the top-bar text and the overtime blink rate.
+//! `persist` keeps the on-disk contract from Phase 1.
 //!
-//! The crate is intentionally GNOME-free so the same core can later drive
-//! other front-ends (e.g. a physical analogue clock).
+//! The crate is intentionally GNOME-free, D-Bus-free and file-free so the same core
+//! can later drive other front-ends (e.g. a physical analogue clock).
 
+pub mod clock;
+pub mod display;
 pub mod persist;
 pub mod state;
 

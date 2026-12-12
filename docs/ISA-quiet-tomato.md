@@ -26,10 +26,10 @@ Later, the same timer will drive a physical analogue clock: hands on a dial, dis
 Checks: **U** = core unit test with a fake clock; **I** = integration test over D-Bus; **M** = manual check in GNOME. Tick a box only when its check passes.
 
 **Display** (`HH`, `MM`, `SS` are zero-padded)
-- [ ] ISC-1 (U): Focus shows `HH:MM`, including under one hour (10 min left = `00:10`).
-- [ ] ISC-2 (U): Break shows `MM` under one hour, `HH:MM` otherwise.
-- [ ] ISC-3 (U): Countdowns round up to the next whole minute.
-- [ ] ISC-4 (U): Seconds appear only in overtime.
+- [x] ISC-1 (U): Focus shows `HH:MM`, including under one hour (10 min left = `00:10`).
+- [x] ISC-2 (U): Break shows `MM` under one hour, `HH:MM` otherwise.
+- [x] ISC-3 (U): Countdowns round up to the next whole minute.
+- [x] ISC-4 (U): Seconds appear only in overtime.
 - [ ] ISC-5 (I): Outside overtime, the display updates only when its value or the state changes.
 - [ ] ISC-6 (M): Digits are fixed-width, so changing values do not shift the layout.
 
@@ -39,22 +39,22 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [ ] ISC-9 (M): Right click opens a menu with Settings, plus "End break" during a break. "End break" starts focus.
 
 **States**
-- [ ] ISC-10 (U): Idle shows the configured focus duration and does not count.
-- [ ] ISC-11 (U): Starting focus counts down the focus duration.
-- [ ] ISC-12 (U): At zero, focus becomes Focus Finished, stays at `00:00` and waits indefinitely.
+- [x] ISC-10 (U): Idle shows the configured focus duration and does not count.
+- [x] ISC-11 (U): Starting focus counts down the focus duration.
+- [x] ISC-12 (U): At zero, focus becomes Focus Finished, stays at `00:00` and waits indefinitely.
 - [ ] ISC-13 (M): Focus completion has no notification, sound, blink or color change.
-- [ ] ISC-14 (U): Starting a break counts down the break duration.
-- [ ] ISC-15 (U): At zero, break becomes Overtime.
+- [x] ISC-14 (U): Starting a break counts down the break duration.
+- [x] ISC-15 (U): At zero, break becomes Overtime.
 
 **Overtime**
 - [ ] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
-- [ ] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
+- [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
 - [ ] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
 - [ ] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
 - [ ] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
 
 **Reliability**
-- [ ] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
+- [x] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
 - [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux.
 - [ ] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
 - [ ] ISC-24 (I): After a reboot, the clock starts in Idle.
@@ -102,3 +102,27 @@ Append changes here with date and reason, and update the affected criteria.
   is rejected by `Main.panel.addToStatusArea`.
 - Open Question 4: a real suspend/resume cycle is acceptable and is checked in the
   Phase 6 manual pass.
+
+2026-12-12 (Phase 2 — Rust core state machine):
+- Time is injected, not ambient: `Core<C: Clock>` takes the clock by value. The
+  production `BoottimeClock` reads `CLOCK_BOOTTIME` (with a `CLOCK_MONOTONIC` fallback
+  only if the kernel refuses it) and tests use a manually advanced `FakeClock`. Every
+  read derives from `phase_started_boottime_ms` + `duration_ms`; no tick counters.
+- Commands decide on the *derived* state at the current clock time: `StartFocus` from
+  Idle/FocusFinished/Overtime, `StartBreak` from FocusFinished only, `EndBreak` from
+  BreakRunning/Overtime only; everything else is a no-op (ISC-8). Redundant clicks are
+  safe by construction.
+- `Core::advance(now)` materializes the two time-driven transitions (`FocusFinished`,
+  `OvertimeEntered { break_id, first_time }`) and claims `overtime_notified`. For
+  ISC-16 the daemon must persist the flag before emitting `BreakEnded` when
+  `first_time` is true.
+- A phase snapshots its duration at start; `set_config` mid-phase affects only the next
+  phase. `break_id` increments on every break start and `overtime_notified` resets on
+  any phase start, scoping the notification to one break.
+- Display rules live in a pure `DisplayInput`-based module: countdowns round up,
+  overtime floors to `+MM:SS` with no hour field, blink is 0.5/1/2 Hz from
+  `+00:00`/`+15:00`/`+30:00`.
+- ISC-19's **U** half passes (rate thresholds unit-tested); it stays unticked until its
+  **M** check in Phase 6. ISC-22's production clock exists, but the suspend check is
+  still due in Phases 3/6.
+- Added `libc` as the core's only new dependency, solely for `clock_gettime`.
