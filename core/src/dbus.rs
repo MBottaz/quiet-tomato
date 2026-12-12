@@ -2,8 +2,8 @@
 //!
 //! Exposes the [`Engine`] over the session bus exactly as fixed by the Phase 1
 //! contract (`dbus/org.quietclock.Core.xml`, explained in `dbus/README.md`):
-//! `GetState` / `StartFocus` / `StartBreak` / `EndBreak` / `GetConfig` / `SetConfig`
-//! plus the `StateChanged` and `BreakEnded` signals.
+//! `GetState` / `StartFocus` / `StartBreak` / `EndBreak` / `Reset` / `GetConfig` /
+//! `SetConfig` plus the `StateChanged` and `BreakEnded` signals.
 //!
 //! Everything here is a thin adapter: the timer logic stays in [`crate::state`],
 //! persistence and the "persist before emitting" ordering stay in [`crate::engine`].
@@ -221,6 +221,17 @@ impl CoreService {
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
         let (_, change) = self.command(|engine| engine.end_break());
+        Self::publish(&signal_emitter, change, None).await?;
+        Ok(())
+    }
+
+    /// Any state → Idle, discarding the current phase (Settings "Reset timer").
+    /// The configuration is untouched, and a redundant reset is a silent no-op.
+    async fn reset(
+        &self,
+        #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
+    ) -> Result<(), CoreError> {
+        let (_, change) = self.command(|engine| engine.reset());
         Self::publish(&signal_emitter, change, None).await?;
         Ok(())
     }

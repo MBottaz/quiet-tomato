@@ -1,4 +1,4 @@
-// Quiet Clock — GNOME Shell extension (Phase 5).
+// Quiet Clock — GNOME Shell extension (Phase 6).
 //
 // A thin GJS client for the Rust core: it renders the latest display string,
 // forwards clicks and menus, blinks in overtime and shows the one notification
@@ -17,7 +17,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
-import {blinkIntervalMs, primaryClickCommand, showEndBreak} from './logic.js';
+import {blinkIntervalMs, primaryClickCommand, showEndBreak, showsBreakStyle}
+    from './logic.js';
 
 const LOG_PREFIX = '[quiet-clock]';
 const DBUS_NAME = 'org.quietclock.Core';
@@ -27,7 +28,7 @@ const DBUS_IFACE = 'org.quietclock.Core';
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30000;
 const UNAVAILABLE_TEXT = '--:--';
-const OVERTIME_STYLE = 'quiet-clock-overtime';
+const BREAK_STYLE = 'quiet-clock-break';
 
 export default class QuietClockExtension extends Extension {
     enable() {
@@ -288,7 +289,6 @@ export default class QuietClockExtension extends Extension {
             return;
 
         const hz = typeof blinkHz === 'number' ? blinkHz : 0;
-        const overtime = state === 'Overtime';
 
         this._state = state;
 
@@ -297,12 +297,16 @@ export default class QuietClockExtension extends Extension {
         if (this._label.text !== display)
             this._label.text = display;
 
-        if (overtime) {
-            this._label.add_style_class_name(OVERTIME_STYLE);
-            this._startBlink(hz);
+        // BreakRunning and Overtime are white on green; only overtime blinks.
+        if (showsBreakStyle(state)) {
+            this._label.add_style_class_name(BREAK_STYLE);
+            if (state === 'Overtime')
+                this._startBlink(hz);
+            else
+                this._stopBlink();
         } else {
             this._stopBlink();
-            this._label.remove_style_class_name(OVERTIME_STYLE);
+            this._label.remove_style_class_name(BREAK_STYLE);
         }
 
         this._syncMenu();
@@ -315,7 +319,7 @@ export default class QuietClockExtension extends Extension {
             this._label.text = UNAVAILABLE_TEXT;
 
         this._stopBlink();
-        this._label.remove_style_class_name(OVERTIME_STYLE);
+        this._label.remove_style_class_name(BREAK_STYLE);
         this._syncMenu();
     }
 

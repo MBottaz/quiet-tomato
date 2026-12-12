@@ -52,3 +52,16 @@ export function blinkIntervalMs(blinkHz) {
 export function showEndBreak(state) {
     return state === 'BreakRunning';
 }
+
+/**
+ * Whether the digits use the white-on-green break look.
+ *
+ * Both the break countdown and overtime share the colours; only overtime blinks
+ * (the blink itself is still driven by the core's `blink_hz`, ISC-18/19).
+ *
+ * @param {string|null} state current state from the core
+ * @returns {boolean} true for `BreakRunning` and `Overtime`
+ */
+export function showsBreakStyle(state) {
+    return state === 'BreakRunning' || state === 'Overtime';
+}

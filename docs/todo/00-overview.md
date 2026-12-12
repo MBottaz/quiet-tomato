@@ -37,7 +37,7 @@ beyond ISC-25 (focus + break durations, whole minutes).
 | 3 | [03-persistence-config-and-daemon-2026-12-12.md](../done/03-persistence-config-and-daemon-2026-12-12.md) ✔ 2026-12-12 | State/config storage, reboot detection, daemon lifecycle | ISC-22–25 (core side), 16 (persisted notified flag) |
 | 4 | [04-dbus-service-2026-12-12.md](../done/04-dbus-service-2026-12-12.md) ✔ 2026-12-12 | D-Bus service (zbus), change-only signals, integration tests | ISC-5, 20, 23, 24 (I; ticked); 7, 8, 16, 25 (I half) |
 | 5 | [05-gnome-extension-ui-2026-12-12.md](../done/05-gnome-extension-ui-2026-12-12.md) ✔ 2026-12-12 | Top-bar widget, clicks, menu, blink, notification | ISC-5–9, 13, 16, 18–20 |
-| 6 | [06-settings-manual-qa-and-packaging.md](06-settings-manual-qa-and-packaging.md) | Settings window, full manual pass, install/packaging | ISC-9, 13, 18, 19, 22, 25; final ISC sweep |
+| 6 | [06-settings-manual-qa-and-packaging-2026-12-12.md](../done/06-settings-manual-qa-and-packaging-2026-12-12.md) ✔ 2026-12-12 | Settings window, full manual pass, install/packaging | ISC-9, 13, 18, 19, 22, 25; final ISC sweep (ISC-22 suspend M still owed) |
 
 Hardware (physical analogue clock) is explicitly **out of scope** — the reusable Rust
 core is kept GNOME-free so that path stays open later (ISA Decisions).

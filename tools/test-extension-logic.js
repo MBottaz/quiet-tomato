@@ -4,7 +4,10 @@
 // No Shell, no D-Bus, no display: these are the small decisions the thin
 // client makes locally, kept out of extension.js so they can be tested.
 
-import {blinkIntervalMs, primaryClickCommand, showEndBreak} from '../extension/logic.js';
+import Gio from 'gi://Gio';
+
+import {blinkIntervalMs, primaryClickCommand, showEndBreak, showsBreakStyle}
+    from '../extension/logic.js';
 
 let failures = 0;
 
@@ -33,6 +36,12 @@ check(showEndBreak('BreakRunning'), 'End break shown during a break');
 for (const state of ['Idle', 'FocusRunning', 'FocusFinished', 'Overtime', null])
     check(!showEndBreak(state), `End break hidden in ${String(state)}`);
 
+// Break and overtime share the white-on-green look; focus stays neutral.
+check(showsBreakStyle('BreakRunning'), 'break uses the green background');
+check(showsBreakStyle('Overtime'), 'overtime uses the green background');
+for (const state of ['Idle', 'FocusRunning', 'FocusFinished', null])
+    check(!showsBreakStyle(state), `${String(state)} stays neutral`);
+
 // ISC-18/19: a blink is one full cycle, so toggles happen at twice the rate.
 eq(blinkIntervalMs(0.5), 1000, '0.5 Hz toggles every 1 s');
 eq(blinkIntervalMs(1), 500, '1 Hz toggles every 0.5 s');
@@ -43,7 +52,18 @@ eq(blinkIntervalMs(NaN), 0, 'NaN rate means no blink');
 eq(blinkIntervalMs(undefined), 0, 'missing rate means no blink');
 eq(blinkIntervalMs(100), 100, 'absurd rates are clamped to a 100 ms floor');
 
+// The stylesheet must contain the classes extension.js actually applies.
+const cssFile = Gio.File.new_for_uri(import.meta.url)
+    .get_parent().get_parent()
+    .get_child('extension').get_child('stylesheet.css');
+const [, cssBytes] = cssFile.load_contents(null);
+const css = new TextDecoder().decode(cssBytes);
+for (const selector of ['.quiet-clock-label', '.quiet-clock-break'])
+    check(css.includes(selector), `stylesheet defines ${selector}`);
+check(css.includes('background-color: #33d17a'), 'break style has a green background');
+check(css.includes('color: #ffffff'), 'break style has white digits');
+
 if (failures)
     throw new Error(`${failures} extension logic check(s) failed`);
 
-print('OK: extension UI logic (clicks, menu visibility, blink rates)');
+print('OK: extension UI logic (clicks, menu visibility, break colours, blink rates)');

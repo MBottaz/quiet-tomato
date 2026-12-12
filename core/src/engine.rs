@@ -210,6 +210,14 @@ impl<C: Clock> Engine<C> {
         state
     }
 
+    /// Discards the current phase and returns to Idle (Settings "Reset timer").
+    pub fn reset(&mut self) -> State {
+        let before = self.snapshot();
+        let state = self.core.reset();
+        self.persist_if_changed(&before);
+        state
+    }
+
     /// Applies a new config for future phases and persists it (ISC-25).
     pub fn set_config(&mut self, config: Config) -> Result<(), ConfigError> {
         let before = self.snapshot();
@@ -351,6 +359,31 @@ mod tests {
         assert_eq!(engine.advance(), Transition::None);
         clock.advance_ms(5 * MIN);
         assert_eq!(engine.advance(), Transition::None, "no second notification");
+    }
+
+    #[test]
+    fn reset_discards_the_phase_and_persists_idle() {
+        let temp = TempDir::new("engine-reset");
+        let store = store(&temp);
+        let clock = FakeClock::new(BOOT);
+
+        let mut engine = open(&store, &clock);
+        engine.start_focus();
+        clock.advance_ms(5 * MIN);
+
+        assert_eq!(engine.reset(), State::Idle);
+        assert_eq!(engine.view().display, "00:25");
+        let on_disk = store.load().state;
+        assert_eq!(on_disk.state, State::Idle);
+        assert_eq!(on_disk.phase_started_boottime_ms, 0);
+        assert_eq!(on_disk.duration_ms, 0);
+        assert_eq!(on_disk.config, config());
+        drop(engine);
+
+        // A restart after the reset stays idle: no phase was left behind.
+        let engine = open(&store, &clock);
+        assert_eq!(engine.view().state, State::Idle);
+        assert_eq!(engine.view().display, "00:25");
     }
 
     #[test]

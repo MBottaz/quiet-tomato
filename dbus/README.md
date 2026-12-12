@@ -2,6 +2,9 @@
 
 Date: 2026-12-12 · Contract version: 1 · Machine-readable source: [`org.quietclock.Core.xml`](org.quietclock.Core.xml)
 
+`Reset` was added in Phase 6 for the Settings window; the rest of the contract is
+unchanged since Phase 1.
+
 The Rust daemon owns this name on the **session bus**; the GNOME extension is a thin
 client. All timekeeping lives in the core: the extension only renders the strings and
 rates it receives and forwards clicks.
@@ -45,6 +48,14 @@ FocusFinished → break. No-op in every other state.
 `BreakRunning` or `Overtime` → focus. Defined as equivalent to `StartFocus`, so a
 redundant double click is harmless.
 
+### `Reset()`
+
+Any state → `Idle`, discarding the current phase (the Settings window's **Reset
+timer** button). The configuration is untouched: Idle shows the configured focus
+duration again and waits for a click. `break_id` keeps increasing, so an
+already-notified break can never be reused by a future one (ISC-16). Resetting an
+idle timer is a silent no-op.
+
 ### `GetConfig() → (u focus_minutes, u break_minutes)`
 
 Current persisted configuration.
@@ -80,7 +91,8 @@ the extension may use it to correlate, but must not react twice to the same id.
   `BreakEnded`, no `blink_hz` (ISC-13).
 - `blink_hz > 0` if and only if `state == "Overtime"` (ISC-18/19/20).
 - Commands are idempotent from the client's point of view: repeated clicks during a
-  countdown change nothing and emit nothing (ISC-8).
+  countdown change nothing and emit nothing (ISC-8). `Reset` in `Idle` emits nothing
+  either.
 
 ## Quick manual check (Phase 4 is implemented)
 

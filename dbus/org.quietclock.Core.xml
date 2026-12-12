@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Quiet Clock core D-Bus contract, v1 (Phase 1).
+  Quiet Clock core D-Bus contract, v1 (Phase 1; `Reset` added in Phase 6).
 
   Well-known name : org.quietclock.Core
   Object path     : /org/quietclock/Core
@@ -35,6 +35,10 @@
     </method>
     <method name="EndBreak">
       <annotation name="org.gtk.GDBus.DocString" value="From BreakRunning or Overtime: end the break by starting a focus phase. Equivalent to StartFocus."/>
+    </method>
+
+    <method name="Reset">
+      <annotation name="org.gtk.GDBus.DocString" value="From any state: discard the current phase and return to Idle (Settings 'Reset timer'). The configuration is unchanged, and resetting an idle timer is a silent no-op."/>
     </method>
 
     <method name="GetConfig">

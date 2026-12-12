@@ -23,6 +23,7 @@ EXPECTED_METHODS = {
     "StartFocus": ([], []),
     "StartBreak": ([], []),
     "EndBreak": ([], []),
+    "Reset": ([], []),
     "GetConfig": ([], [("focus_minutes", "u"), ("break_minutes", "u")]),
     "SetConfig": ([("focus_minutes", "u"), ("break_minutes", "u")], []),
 }

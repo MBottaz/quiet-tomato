@@ -336,6 +336,20 @@ impl<C: Clock> Core<C> {
         self.state_at(now)
     }
 
+    /// Discards the current phase and returns to `Idle` (Settings "Reset timer").
+    ///
+    /// Idle shows the configured focus duration again and does not count; a later
+    /// click starts a fresh focus (ISC-10). `break_id` is deliberately left alone:
+    /// it only ever increases, so an already-notified break can never be reused by
+    /// a future one (ISC-16).
+    pub fn reset(&mut self) -> State {
+        self.state = State::Idle;
+        self.phase_started_boottime_ms = 0;
+        self.duration_ms = 0;
+        self.overtime_notified = false;
+        State::Idle
+    }
+
     /// Replaces the config for future phases.
     ///
     /// A phase already running keeps its `duration_ms` snapshot; the new durations
@@ -426,6 +440,41 @@ mod tests {
 
     fn new_core(clock: &FakeClock) -> Core<&FakeClock> {
         Core::new(config(), clock)
+    }
+
+    #[test]
+    fn reset_returns_any_phase_to_idle_and_keeps_break_ids_monotonic() {
+        let clock = FakeClock::new(BOOT);
+        let mut core = new_core(&clock);
+
+        core.start_focus();
+        clock.advance_ms(25 * MIN);
+        core.start_break();
+        clock.advance_ms(5 * MIN + SEC);
+        let break_id = core.break_id();
+        assert_eq!(core.state_now(), State::Overtime);
+        assert_eq!(
+            core.advance_now(),
+            Transition::OvertimeEntered {
+                break_id,
+                first_time: true,
+            }
+        );
+        assert!(core.overtime_notified());
+
+        assert_eq!(core.reset(), State::Idle);
+        assert_eq!(core.state_now(), State::Idle);
+        assert_eq!(core.phase_started_boottime_ms(), 0);
+        assert_eq!(core.duration_ms(), 0);
+        assert!(!core.overtime_notified());
+        assert_eq!(core.break_id(), break_id, "ids never go backwards");
+        assert_eq!(core.view().display, "00:25");
+        assert_eq!(core.view().blink_hz, 0.0);
+
+        // And from Idle, reset is a no-op that keeps the clock free of phases.
+        clock.advance_ms(48 * HOUR);
+        assert_eq!(core.reset(), State::Idle);
+        assert_eq!(core.view().display, "00:25");
     }
 
     #[test]

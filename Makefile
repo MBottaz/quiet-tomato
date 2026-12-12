@@ -1,21 +1,25 @@
 # Quiet Clock — developer Makefile (Phase 1 scaffolding, Phase 3 daemon, Phase 4 D-Bus,
-# Phase 5 extension UI)
+# Phase 5 extension UI, Phase 6 settings/packaging)
 #
 #   make            build the core and validate the contracts
 #   make test       run the Rust unit, daemon lifecycle and D-Bus tests
 #   make check      validate D-Bus XML + extension logic + tests
 #   make demo       drive the real daemon with gdbus on a private bus
 #   make run-daemon          run the daemon on your session bus
+#   make install             install and enable the daemon + extension
+#   make uninstall           remove both and the runtime data directory
 #   make install-extension   copy the extension into the local extensions dir
 #   make install-daemon      install the daemon binary + systemd user unit
 #
-# The full `make install` (extension + daemon + data dir) arrives in Phase 6.
+# `make install` needs the daemon unit and the extension in place; on Wayland a
+# brand-new extension directory is only picked up after one logout/login.
 
 SHELL := /bin/bash
 UUID    := quiet-clock@quietclock.org
 EXT_DIR := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 EXT_FILES := extension/metadata.json extension/extension.js extension/prefs.js \
              extension/logic.js extension/stylesheet.css
+DATA_DIR := $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)/quiet-clock
 
 CARGO   := cargo
 CARGO_MANIFEST := core/Cargo.toml
@@ -24,13 +28,13 @@ BIN_DIR := $(HOME)/.local/bin
 USER_UNIT_DIR := $(HOME)/.config/systemd/user
 
 .PHONY: all build test check check-dbus check-extension demo fmt lint run-daemon \
-        install-extension uninstall-extension install-daemon uninstall-daemon \
-        clean help
+        install uninstall install-extension uninstall-extension install-daemon \
+        uninstall-daemon clean help
 
 all: build check
 
 help:
-	@sed -n '2,11p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '1,15p' Makefile | sed 's/^# \{0,1\}//'
 
 build:
 	$(CARGO) build --manifest-path $(CARGO_MANIFEST)
@@ -65,6 +69,18 @@ lint:
 run-daemon: build
 	./core/target/debug/quiet-clock-daemon
 
+install: install-daemon install-extension
+	-systemctl --user enable --now quiet-clock.service
+	-gnome-extensions enable $(UUID)
+	@echo
+	@echo "Installed. On Wayland a new extension directory is only picked up after"
+	@echo "one logout/login; after that the top bar shows the timer and Settings works."
+	@echo "Uninstall with: make uninstall"
+
+uninstall: uninstall-extension uninstall-daemon
+	rm -rf $(DATA_DIR)
+	@echo "Removed the extension, the daemon and $(DATA_DIR)"
+
 install-daemon:
 	$(CARGO) build --release --manifest-path $(CARGO_MANIFEST)
 	install -Dm755 $(RELEASE_BIN) $(BIN_DIR)/quiet-clock-daemon
@@ -84,7 +100,7 @@ install-extension:
 	install -m 644 $(EXT_FILES) $(EXT_DIR)/
 	@echo "Installed to $(EXT_DIR)"
 	@echo "Enable with: gnome-extensions enable $(UUID)"
-	@echo "The Settings window is still the Phase 5 placeholder; Phase 6 replaces it."
+	@echo "Settings: right click the top bar → Settings (durations + Reset timer)."
 
 uninstall-extension:
 	rm -rf $(EXT_DIR)

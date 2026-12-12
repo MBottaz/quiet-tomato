@@ -49,18 +49,18 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 **Overtime**
 - [x] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
 - [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
-- [x] ISC-18 (M): Digits turn green and blink, even if the notification is dismissed.
+- [x] ISC-18 (M): Break and overtime digits are white on a green background; overtime blinks, even if the notification is dismissed. The break countdown uses the same colours but stays steady.
 - [x] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
 - [x] ISC-20 (I): Starting focus stops the blink, restores the neutral color and resets overtime.
 
 **Reliability**
 - [x] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
-- [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux.
+- [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux. *(U passes on the production clock; the real suspend/resume M check is the one remaining manual step.)*
 - [x] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
 - [x] ISC-24 (I): After a reboot, the clock starts in Idle.
 
 **Configuration**
-- [ ] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist.
+- [x] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist. *(Live preferences process: SpinRows wrote 7/3 through `SetConfig` and the daemon persisted them; Reset button activated via AT-SPI.)*
 
 ## Decisions
 
@@ -231,3 +231,36 @@ Append changes here with date and reason, and update the affected criteria.
 - Ticked ISC-6, ISC-7, ISC-8, ISC-9, ISC-13, ISC-16, ISC-18 and ISC-19: their
   remaining M checks passed in the live session. ISC-20 was already ticked. The
   full Shell-refresh and Settings persistence checks remain in Phase 6.
+
+2026-12-12 (Phase 6 — settings, manual pass and packaging):
+- **Startup stays click-started.** The daemon still opens in `Idle` (fresh file or
+  reboot) and never starts a phase by itself; the first left click is the only
+  trigger. A D-Bus regression test (`first_start_is_idle_and_never_counts_until_a_command`)
+  now pins this, so a future `Engine::open` change cannot introduce an implicit
+  auto-start.
+- **Break/overtime look.** `BreakRunning` and `Overtime` share one stylesheet
+  class: white digits (`#ffffff`) on a green pill (`#33d17a`). The break is steady;
+  only overtime blinks (ISC-18/19). The horizontal padding lives in the base
+  `.quiet-clock-label` class so switching states never changes the panel width
+  (ISC-6). This replaces the earlier green-text-on-black overtime look.
+- **Reset is a command, not a setting.** `Reset` (D-Bus + Settings button) returns
+  any state to `Idle`, keeps the two configured durations and leaves `break_id`
+  strictly increasing so a notification already consumed for a break can never be
+  reused (ISC-16). No new persisted setting was added, so the ISA "no settings
+  beyond ISC-25" constraint still holds.
+- **Settings implementation.** The window is built in `prefs.js` with Adwaita
+  `SpinRow`/`ActionRow` widgets instead of a `Gtk.Builder` `.ui` file: three rows do
+  not justify a second file and a path lookup, and it keeps the D-Bus calls and the
+  widgets in one place. `GetConfig` fills the rows, `notify::value` calls
+  `SetConfig` (invalid values cannot be produced by the spin bounds), and the
+  window is rebuilt on every open, so later edits need no Shell reload.
+- **Packaging.** `make install` composes the daemon unit and the extension and
+  enables both; `make uninstall` removes both plus
+  `${XDG_DATA_HOME:-~/.local/share}/quiet-clock/`. Version `0.1.0` is shared by
+  `Cargo.toml`, `metadata.json` and the `v0.1.0` tag.
+- The **M** checks that still need a human are recorded in the Phase 6 file: the
+  real suspend/resume cycle (`ISC-22`) and a glance at the new palette after the
+  logout/login required to load changed extension JavaScript. The colour wiring is
+  asserted by the stylesheet test and the spin-edit path was exercised in the real
+  preferences process; a reboot/suspend ends this agent's session, so those two
+  cannot be run unattended.

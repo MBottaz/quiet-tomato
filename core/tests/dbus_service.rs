@@ -34,6 +34,7 @@ trait QuietClock {
     fn start_focus(&self) -> zbus::Result<()>;
     fn start_break(&self) -> zbus::Result<()>;
     fn end_break(&self) -> zbus::Result<()>;
+    fn reset(&self) -> zbus::Result<()>;
     fn get_config(&self) -> zbus::Result<(u32, u32)>;
     fn set_config(&self, focus_minutes: u32, break_minutes: u32) -> zbus::Result<()>;
 
@@ -519,6 +520,115 @@ async fn isc16_break_ended_fires_once_and_never_again_after_a_restart() {
             .await
             .is_empty(),
         "and not again after another restart"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// First start: the timer waits for a click (ISC-10, ISC-24)
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_start_is_idle_and_never_counts_until_a_command() {
+    let harness = Harness::start("dbus-first-start", None);
+    let conn = connect(&harness.bus).await;
+    let proxy = await_service(&conn).await;
+
+    // Fresh state file: Idle at the configured focus duration, not a running phase.
+    let (state, display, blink) = proxy.get_state().await.expect("state");
+    assert_eq!((state.as_str(), display.as_str(), blink), ("Idle", "00:25", 0.0));
+
+    // Nothing is started by the daemon or the bus coming up: no signal, same view.
+    let mut stream = proxy
+        .receive_state_changed()
+        .await
+        .expect("match rule installed");
+    assert!(
+        state_changes(&mut stream, Duration::from_millis(2_500))
+            .await
+            .is_empty(),
+        "startup must not start or advance a phase"
+    );
+    assert_eq!(proxy.get_state().await.expect("state").0, "Idle");
+
+    // Only an explicit command starts the countdown.
+    proxy.start_focus().await.expect("StartFocus");
+    let (state, display, _) = proxy.get_state().await.expect("state");
+    assert_eq!((state.as_str(), display.as_str()), ("FocusRunning", "00:25"));
+}
+
+// ---------------------------------------------------------------------------
+// Reset (Settings "Reset timer")
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_discards_the_phase_keeps_the_config_and_persists() {
+    let mut harness = Harness::start("dbus-reset", None);
+    let conn = connect(&harness.bus).await;
+    let proxy = await_service(&conn).await;
+
+    proxy.set_config(30, 10).await.expect("SetConfig");
+    proxy.start_focus().await.expect("StartFocus");
+    assert_eq!(proxy.get_state().await.expect("state").0, "FocusRunning");
+
+    let mut stream = proxy
+        .receive_state_changed()
+        .await
+        .expect("match rule installed");
+    proxy.reset().await.expect("Reset");
+    let changes = state_changes(&mut stream, Duration::from_millis(300)).await;
+    assert_eq!(
+        changes,
+        vec![("Idle".to_owned(), "00:30".to_owned(), 0.0)],
+        "reset returns to Idle with the configured focus duration"
+    );
+    assert_eq!(proxy.get_config().await.expect("config untouched"), (30, 10));
+
+    // Resetting an idle timer is a no-op that emits nothing.
+    let mut stream = proxy
+        .receive_state_changed()
+        .await
+        .expect("match rule installed");
+    proxy.reset().await.expect("redundant Reset is a no-op");
+    assert!(state_changes(&mut stream, Duration::from_millis(1_200))
+        .await
+        .is_empty());
+
+    // The discarded phase is not resurrected by a restart.
+    harness.restart_hard();
+    let proxy = await_service(&conn).await;
+    assert_eq!(proxy.get_state().await.expect("state").0, "Idle");
+    assert_eq!(proxy.get_config().await.expect("config"), (30, 10));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_from_overtime_stops_the_blink_without_a_second_notification() {
+    let started = boottime_ms().saturating_sub(6 * MIN);
+    let harness = Harness::start(
+        "dbus-reset-overtime",
+        Some(persisted(State::Overtime, started, 5 * MIN, true)),
+    );
+    let conn = connect(&harness.bus).await;
+    let proxy = await_service(&conn).await;
+
+    let (state, _, blink) = proxy.get_state().await.expect("state");
+    assert_eq!((state.as_str(), blink), ("Overtime", 0.5));
+
+    let mut ended = proxy
+        .receive_break_ended()
+        .await
+        .expect("match rule installed");
+    let mut stream = proxy
+        .receive_state_changed()
+        .await
+        .expect("match rule installed");
+    proxy.reset().await.expect("Reset");
+    let changes = state_changes(&mut stream, Duration::from_millis(300)).await;
+    assert_eq!(changes, vec![("Idle".to_owned(), "00:25".to_owned(), 0.0)]);
+    assert!(
+        break_endings(&mut ended, Duration::from_millis(1_200))
+            .await
+            .is_empty(),
+        "resetting an overtime break must not notify again"
     );
 }
 
