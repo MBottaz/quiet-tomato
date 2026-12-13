@@ -1,12 +1,11 @@
 //! D-Bus service (Phase 4).
 //!
-//! Exposes the [`Engine`] over the session bus exactly as fixed by the Phase 1
+//! Exposes [`Core`] over the session bus exactly as fixed by the Phase 1
 //! contract (`dbus/org.quietclock.Core.xml`, explained in `dbus/README.md`):
 //! `GetState` / `StartFocus` / `StartBreak` / `EndBreak` / `Reset` / `GetConfig` /
 //! `SetConfig` plus the `StateChanged` and `BreakEnded` signals.
 //!
-//! Everything here is a thin adapter: the timer logic stays in [`crate::state`],
-//! persistence and the "persist before emitting" ordering stay in [`crate::engine`].
+//! Everything here is a thin adapter: the timer logic stays in [`crate::state`].
 //! This module only
 //!
 //! - converts [`View`] values into D-Bus replies and signals,
@@ -14,7 +13,7 @@
 //!   view changed** (ISC-5): roughly once a minute outside overtime, once a second
 //!   during it,
 //! - turns the `overtime_notified` flag into exactly one `BreakEnded` per break
-//!   (ISC-16), including a break that ended while the daemon was down,
+//!   (ISC-16),
 //! - maps invalid configuration onto the contract's error
 //!   `org.quietclock.Core.Error.InvalidConfig`.
 //!
@@ -30,14 +29,13 @@ use zbus::connection::Builder;
 use zbus::object_server::SignalEmitter;
 
 use crate::clock::BoottimeClock;
-use crate::engine::{Engine, Notice};
-use crate::persist::{Config, ConfigError};
-use crate::state::{Transition, View};
+use crate::config::{Config, ConfigError};
+use crate::state::{Core, Transition, View};
 use crate::{DBUS_OBJECT_PATH, DBUS_SERVICE_NAME};
 
 /// Internal re-evaluation period. Time is always derived from `CLOCK_BOOTTIME`, so
-/// the tick only makes transitions durable promptly and drives change signals; a
-/// late tick cannot drift the timer.
+/// the tick only makes transitions prompt and drives change signals; a late tick
+/// cannot drift the timer.
 const TICK: Duration = Duration::from_secs(1);
 
 /// Errors returned by the service methods, with the contract's error names.
@@ -57,11 +55,11 @@ impl From<ConfigError> for CoreError {
     }
 }
 
-/// Mutable state behind the service: the persistence-aware engine plus the last
-/// view already published, which is what makes signals change-only (ISC-5).
+/// Mutable state behind the service: the core plus the last view already
+/// published, which is what makes signals change-only (ISC-5).
 #[derive(Debug)]
 struct Inner {
-    engine: Engine<BoottimeClock>,
+    core: Core<BoottimeClock>,
     last: View,
 }
 
@@ -73,12 +71,12 @@ pub struct CoreService {
 }
 
 impl CoreService {
-    /// Wraps a freshly opened engine. `last` starts at the current view so the first
-    /// tick without a change emits nothing.
-    pub fn new(engine: Engine<BoottimeClock>) -> Self {
-        let last = engine.view();
+    /// Wraps a core. `last` starts at the current view so the first tick without a
+    /// change emits nothing.
+    pub fn new(core: Core<BoottimeClock>) -> Self {
+        let last = core.view();
         Self {
-            inner: Arc::new(Mutex::new(Inner { engine, last })),
+            inner: Arc::new(Mutex::new(Inner { core, last })),
         }
     }
 
@@ -91,13 +89,13 @@ impl CoreService {
 
     /// Current derived view.
     fn view(&self) -> View {
-        self.lock().engine.view()
+        self.lock().core.view()
     }
 
     /// Applies a command/time step and returns the view if it differs from the last
     /// published one. Called while the lock is already held.
     fn record_change(inner: &mut Inner) -> Option<View> {
-        let view = inner.engine.view();
+        let view = inner.core.view();
         if inner.last == view {
             None
         } else {
@@ -106,21 +104,20 @@ impl CoreService {
         }
     }
 
-    /// Runs a mutating command, persists it (inside `Engine`) and reports what changed.
-    fn command<T>(&self, run: impl FnOnce(&mut Engine<BoottimeClock>) -> T) -> (T, Option<View>) {
+    /// Runs a mutating command and reports what changed.
+    fn command<T>(&self, run: impl FnOnce(&mut Core<BoottimeClock>) -> T) -> (T, Option<View>) {
         let mut inner = self.lock();
-        let result = run(&mut inner.engine);
+        let result = run(&mut inner.core);
         let change = Self::record_change(&mut inner);
         (result, change)
     }
 
     /// One tick of the internal loop: materialize a time-driven transition and
     /// report the resulting change and, if overtime was entered for the first time,
-    /// the break to notify about. `Engine::advance` persists `overtime_notified`
-    /// *before* returning, so emitting after this call can never duplicate (ISC-16).
+    /// the break to notify about.
     fn advance(&self) -> (Option<View>, Option<u64>) {
         let mut inner = self.lock();
-        let transition = inner.engine.advance();
+        let transition = inner.core.advance_now();
         let change = Self::record_change(&mut inner);
         let break_ended = match transition {
             Transition::OvertimeEntered {
@@ -130,18 +127,6 @@ impl CoreService {
             _ => None,
         };
         (change, break_ended)
-    }
-
-    /// A break that ended while the daemon was down enters overtime during
-    /// `Engine::open`, before the bus name exists. Its notification is still owed
-    /// exactly once, so it is handed over here and emitted right after startup.
-    fn take_startup_notification(&self) -> Option<u64> {
-        self.lock().engine.take_startup_notification()
-    }
-
-    /// Startup/disk warnings for stderr, like the Phase 3 daemon.
-    fn take_notices(&self) -> Vec<Notice> {
-        self.lock().engine.take_notices()
     }
 
     /// Emits the change-only `StateChanged` and, when owed, `BreakEnded`.
@@ -166,7 +151,7 @@ impl CoreService {
     }
 
     /// Emits signals for a change that already happened; failures are logged, never
-    /// fatal, just like a failed state-file write.
+    /// fatal.
     async fn publish_or_log(
         signal_emitter: &SignalEmitter<'_>,
         change: Option<View>,
@@ -199,7 +184,7 @@ impl CoreService {
         &self,
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
-        let (_, change) = self.command(|engine| engine.start_focus());
+        let (_, change) = self.command(|core| core.start_focus());
         Self::publish(&signal_emitter, change, None).await?;
         Ok(())
     }
@@ -209,7 +194,7 @@ impl CoreService {
         &self,
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
-        let (_, change) = self.command(|engine| engine.start_break());
+        let (_, change) = self.command(|core| core.start_break());
         Self::publish(&signal_emitter, change, None).await?;
         Ok(())
     }
@@ -220,7 +205,7 @@ impl CoreService {
         &self,
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
-        let (_, change) = self.command(|engine| engine.end_break());
+        let (_, change) = self.command(|core| core.end_break());
         Self::publish(&signal_emitter, change, None).await?;
         Ok(())
     }
@@ -231,28 +216,28 @@ impl CoreService {
         &self,
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
-        let (_, change) = self.command(|engine| engine.reset());
+        let (_, change) = self.command(|core| core.reset());
         Self::publish(&signal_emitter, change, None).await?;
         Ok(())
     }
 
-    /// Persisted configuration.
+    /// Configuration in effect for this session.
     #[zbus(out_args("focus_minutes", "break_minutes"))]
     async fn get_config(&self) -> (u32, u32) {
-        let config = self.lock().engine.config();
+        let config = self.lock().core.config();
         (config.focus_minutes, config.break_minutes)
     }
 
-    /// Validates, persists, then signals the display change (ISC-25).
+    /// Validates, applies, then signals the display change (ISC-25).
     async fn set_config(
         &self,
         focus_minutes: u32,
         break_minutes: u32,
         #[zbus(signal_emitter)] signal_emitter: SignalEmitter<'_>,
     ) -> Result<(), CoreError> {
-        // Reject before touching state or disk: no side effects on invalid input.
+        // Reject before touching state: no side effects on invalid input.
         let config = Config::new(focus_minutes, break_minutes)?;
-        let (result, change) = self.command(|engine| engine.set_config(config));
+        let (result, change) = self.command(|core| core.set_config(config));
         result?;
         Self::publish_or_log(&signal_emitter, change, None).await;
         Ok(())
@@ -272,19 +257,11 @@ impl CoreService {
     async fn break_ended(signal_emitter: &SignalEmitter<'_>, break_id: u64) -> zbus::Result<()>;
 }
 
-/// Logs startup and disk warnings on stderr (the systemd journal collects them).
-fn report_notices(service: &CoreService) {
-    for notice in service.take_notices() {
-        eprintln!("quiet-clock: {notice}");
-    }
-}
-
 /// Owns `org.quietclock.Core` on the session bus and drives the 1 s loop until
 /// SIGTERM/SIGINT. Returns an error when the bus is missing or the name is taken,
 /// which the daemon reports and systemd's `Restart=on-failure` acts on.
-pub async fn serve(engine: Engine<BoottimeClock>) -> zbus::Result<()> {
-    let service = CoreService::new(engine);
-    report_notices(&service);
+pub async fn serve(core: Core<BoottimeClock>) -> zbus::Result<()> {
+    let service = CoreService::new(core);
 
     let connection = Builder::session()
         .name(DBUS_SERVICE_NAME)
@@ -293,15 +270,9 @@ pub async fn serve(engine: Engine<BoottimeClock>) -> zbus::Result<()> {
         .await?;
     let signal_emitter = SignalEmitter::new(&connection, DBUS_OBJECT_PATH)?;
 
-    // A break that ended while the daemon was down owes one notification; it is
-    // emitted now that a client can actually receive it.
-    if let Some(break_id) = service.take_startup_notification() {
-        CoreService::publish_or_log(&signal_emitter, None, Some(break_id)).await;
-    }
-
     let mut ticks = tokio::time::interval(TICK);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // The first tick fires immediately; skip it, the state is fresh from `open`.
+    // The first tick fires immediately; skip it, the state is fresh.
     ticks.tick().await;
 
     let mut sigterm = signal(SignalKind::terminate())
@@ -318,7 +289,6 @@ pub async fn serve(engine: Engine<BoottimeClock>) -> zbus::Result<()> {
             _ = ticks.tick() => {
                 let (change, break_ended) = service.advance();
                 CoreService::publish_or_log(&signal_emitter, change, break_ended).await;
-                report_notices(&service);
             }
             _ = sigterm.recv() => break,
             _ = sigint.recv() => break,
@@ -330,9 +300,6 @@ pub async fn serve(engine: Engine<BoottimeClock>) -> zbus::Result<()> {
         }
     }
 
-    // One last evaluation so a phase that ended during the final tick is persisted.
-    service.advance();
-    report_notices(&service);
     Ok(())
 }
 

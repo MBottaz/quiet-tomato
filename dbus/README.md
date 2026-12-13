@@ -21,7 +21,7 @@ Rust mirrors these constants in `core/src/lib.rs`
 
 ## State vocabulary
 
-One vocabulary, verbatim, everywhere (JSON, D-Bus, Rust enum):
+One vocabulary, verbatim, everywhere (D-Bus and Rust enum):
 `Idle | FocusRunning | FocusFinished | BreakRunning | Overtime`.
 
 ## Methods
@@ -29,7 +29,7 @@ One vocabulary, verbatim, everywhere (JSON, D-Bus, Rust enum):
 ### `GetState() → (s state, s display, d blink_hz)`
 
 Derived values **at call time**, so the extension never computes time itself.
-`display` is the exact top-bar text (`00:25` for focus, `05:00` for a break,
+`display` is the exact top-bar text (`00:30` for focus, `05:00` for a break,
 `+00:00` for overtime, …).
 `blink_hz` is `0.0` outside overtime, otherwise `0.5`, `1.0` or `2.0`
 (the rate the extension should blink at right now).
@@ -59,12 +59,13 @@ idle timer is a silent no-op.
 
 ### `GetConfig() → (u focus_minutes, u break_minutes)`
 
-Current persisted configuration.
+Configuration in effect for the current daemon session.
 
 ### `SetConfig(u focus_minutes, u break_minutes)`
 
-Whole minutes, each ≥ 1. Validates, persists, then emits `StateChanged` (the Idle
-display follows the new focus duration). Invalid values are rejected without side
+Whole minutes, each ≥ 1. Validates, applies for the current session, then emits
+`StateChanged` (the Idle display follows the new focus duration). The values reset
+to the defaults when the daemon restarts. Invalid values are rejected without side
 effects via the error `org.quietclock.Core.Error.InvalidConfig` (ISA constraint: no
 settings beyond these two, ISC-25).
 
@@ -81,10 +82,11 @@ latest signal after one initial `GetState()`.
 ### `BreakEnded(t break_id)`
 
 Emitted **exactly once** per break, at the moment overtime begins, after the
-`overtime_notified` flag has been persisted (persist first, then emit, so a crash can
-never produce a second notification). Restarting the daemon or GNOME Shell in overtime
-must not fire it again (ISC-16). `break_id` is the incrementing id from `state.json`;
-the extension may use it to correlate, but must not react twice to the same id.
+in-memory `overtime_notified` flag has been set, so a repeated evaluation cannot
+produce a second notification. The guarantee is per daemon session: nothing is
+persisted, so a daemon restart begins Idle and cannot re-notify (ISC-16). `break_id`
+is the incrementing id from the daemon; the extension may use it to correlate, but
+must not react twice to the same id.
 
 ## Invariants kept by the daemon
 
@@ -99,7 +101,7 @@ the extension may use it to correlate, but must not react twice to the same id.
 ## Quick manual check (Phase 4 is implemented)
 
 ```sh
-make demo   # private bus, throwaway state, ends in ~4 s
+make demo   # private bus, fresh Idle daemon, runs in a few seconds
 ```
 
 Against your real session bus (`make run-daemon` first):

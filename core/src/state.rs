@@ -1,24 +1,22 @@
 //! Timer state vocabulary and state machine (Phase 2).
 //!
-//! These five names are the single shared vocabulary between the Rust core,
-//! the persisted JSON and the D-Bus API (see `dbus/org.quietclock.Core.xml`).
-//! They must stay verbatim: `Idle`, `FocusRunning`, `FocusFinished`,
-//! `BreakRunning`, `Overtime`.
+//! These five names are the single shared vocabulary between the Rust core
+//! and the D-Bus API (see `dbus/org.quietclock.Core.xml`). They must stay
+//! verbatim: `Idle`, `FocusRunning`, `FocusFinished`, `BreakRunning`,
+//! `Overtime`.
 //!
 //! [`Core`] is the pure state machine: it holds the state, the phase timestamps,
 //! the duration snapshot and the config, and it takes its time from an injected
 //! [`Clock`]. Everything time-dependent is *derived* from the stored timestamps
-//! on every read (ISC-21), so a suspend, a clock jump while the daemon was down,
-//! or a missed timer tick cannot drift the timer.
-
-use serde::{Deserialize, Serialize};
+//! on every read (ISC-21), so a suspend, a clock jump, or a missed timer tick
+//! cannot drift the timer.
 
 use crate::clock::Clock;
+use crate::config::{Config, ConfigError};
 use crate::display::{blink_hz, format_display, DisplayInput};
-use crate::persist::{Config, ConfigError, PersistedState, FORMAT_VERSION};
 
-/// State of the timer, as reported over D-Bus and stored in `state.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+/// State of the timer, as reported over D-Bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum State {
     /// No phase running; shows the configured focus duration and does not count (ISC-10).
     #[default]
@@ -34,7 +32,7 @@ pub enum State {
 }
 
 impl State {
-    /// Wire/storage spelling, identical to the Rust variant name.
+    /// Wire spelling, identical to the Rust variant name.
     pub fn as_str(self) -> &'static str {
         match self {
             State::Idle => "Idle",
@@ -73,8 +71,8 @@ pub enum Transition {
     OvertimeEntered {
         /// The break this overtime belongs to.
         break_id: u64,
-        /// True only the first time this break enters overtime. When set, the caller
-        /// must persist `overtime_notified` *before* emitting `BreakEnded` (ISC-16).
+        /// True only the first time this break enters overtime. The caller emits
+        /// `BreakEnded` when it is set (ISC-16).
         first_time: bool,
     },
 }
@@ -92,7 +90,7 @@ impl Transition {
 pub struct View {
     /// State derived from the timestamps at that instant.
     pub state: State,
-    /// Top-bar text at that instant, e.g. `00:25`, `05:00`, `+02:13`.
+    /// Top-bar text at that instant, e.g. `00:30`, `05:00`, `+02:13`.
     pub display: String,
     /// Overtime blink rate in hertz; `0.0` outside overtime (ISC-19).
     pub blink_hz: f64,
@@ -102,7 +100,7 @@ pub struct View {
 ///
 /// `C` is the injected clock: [`crate::clock::BoottimeClock`] in production, a
 /// [`crate::clock::FakeClock`] in unit tests. No files, D-Bus or GNOME here — the
-/// daemon layer owns persistence and transport.
+/// daemon layer owns transport.
 ///
 /// Command semantics (surfaced over D-Bus in Phase 4):
 /// - `StartFocus`: from `Idle`, `FocusFinished` or `Overtime`; no-op while focus or
@@ -136,36 +134,6 @@ impl<C: Clock> Core<C> {
             break_id: 0,
             overtime_notified: false,
             config,
-        }
-    }
-
-    /// Rebuilds the machine from a persisted record.
-    ///
-    /// No boot-identity check happens here: Phase 3 compares `boot_id` and calls
-    /// this only when the timestamps still belong to the running boot (ISC-24).
-    pub fn from_persisted(persisted: PersistedState, clock: C) -> Self {
-        Self {
-            clock,
-            state: persisted.state,
-            phase_started_boottime_ms: persisted.phase_started_boottime_ms,
-            duration_ms: persisted.duration_ms,
-            break_id: persisted.break_id,
-            overtime_notified: persisted.overtime_notified,
-            config: persisted.config,
-        }
-    }
-
-    /// Current fields as a persistable record. The caller supplies the boot id.
-    pub fn to_persisted(&self, boot_id: impl Into<String>) -> PersistedState {
-        PersistedState {
-            version: FORMAT_VERSION,
-            boot_id: boot_id.into(),
-            state: self.state,
-            phase_started_boottime_ms: self.phase_started_boottime_ms,
-            duration_ms: self.duration_ms,
-            break_id: self.break_id,
-            overtime_notified: self.overtime_notified,
-            config: self.config,
         }
     }
 
@@ -273,9 +241,8 @@ impl<C: Clock> Core<C> {
     /// Materializes any time-driven transition into the stored state at `now_ms`.
     ///
     /// This is what the daemon's 1 s loop calls. The display already derives the
-    /// same values without this call; advancing matters for persistence and for
-    /// emitting `BreakEnded` exactly once (the caller must save `overtime_notified`
-    /// before emitting when `first_time` is true).
+    /// same values without this call; advancing matters for emitting `BreakEnded`
+    /// exactly once (the caller emits only when `first_time` is true).
     pub fn advance(&mut self, now_ms: u64) -> Transition {
         match self.state {
             State::FocusRunning if self.phase_ended_at(now_ms) => {
@@ -402,21 +369,6 @@ mod tests {
     }
 
     #[test]
-    fn serde_uses_the_same_names() {
-        for state in [
-            State::Idle,
-            State::FocusRunning,
-            State::FocusFinished,
-            State::BreakRunning,
-            State::Overtime,
-        ] {
-            let json = serde_json::to_string(&state).unwrap();
-            assert_eq!(json, format!("\"{}\"", state.as_str()));
-            assert_eq!(serde_json::from_str::<State>(&json).unwrap(), state);
-        }
-    }
-
-    #[test]
     fn only_countdown_states_count() {
         assert!(State::FocusRunning.is_counting_down());
         assert!(State::BreakRunning.is_counting_down());
@@ -426,7 +378,7 @@ mod tests {
     }
 
     use crate::clock::FakeClock;
-    use crate::persist::{Config, ConfigError};
+    use crate::config::{Config, ConfigError};
 
     const SEC: u64 = 1_000;
     const MIN: u64 = 60 * SEC;
@@ -698,12 +650,15 @@ mod tests {
         assert_eq!(stepped.state_now(), jumped.state_now());
         assert_eq!(stepped.view().display, "00:00");
 
-        // Overtime: same comparison across the break-end boundary.
-        let persisted = jumped.to_persisted("boot");
-        let stepped_clock = FakeClock::new(BOOT + 25 * MIN);
-        let jumped_clock = FakeClock::new(BOOT + 25 * MIN);
-        let mut stepped = Core::from_persisted(persisted.clone(), &stepped_clock);
-        let mut jumped = Core::from_persisted(persisted, &jumped_clock);
+        // Overtime: same comparison through a break.
+        let stepped_clock = FakeClock::new(BOOT);
+        let jumped_clock = FakeClock::new(BOOT);
+        let mut stepped = new_core(&stepped_clock);
+        let mut jumped = new_core(&jumped_clock);
+        stepped.start_focus();
+        jumped.start_focus();
+        stepped_clock.advance_ms(25 * MIN);
+        jumped_clock.advance_ms(25 * MIN);
         assert_eq!(stepped.start_break(), State::BreakRunning);
         assert_eq!(jumped.start_break(), State::BreakRunning);
 
@@ -720,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn overtime_notification_is_claimed_once_and_survives_a_reload() {
+    fn overtime_notification_is_claimed_once() {
         let clock = FakeClock::new(BOOT);
         let mut core = new_core(&clock);
         core.start_focus();
@@ -736,13 +691,9 @@ mod tests {
             }
         );
         assert!(core.overtime_notified());
-
-        let mut reloaded = Core::from_persisted(core.to_persisted("boot"), &clock);
-        assert_eq!(reloaded.state_now(), State::Overtime);
-        assert!(reloaded.overtime_notified());
-        assert_eq!(reloaded.advance_now(), Transition::None);
+        assert_eq!(core.advance_now(), Transition::None);
         clock.advance_ms(5 * MIN);
-        assert_eq!(reloaded.advance_now(), Transition::None);
+        assert_eq!(core.advance_now(), Transition::None);
     }
 
     #[test]
@@ -793,22 +744,4 @@ mod tests {
         assert_eq!(core.config(), config());
     }
 
-    #[test]
-    fn persisted_round_trip_preserves_the_running_phase() {
-        let clock = FakeClock::new(BOOT);
-        let mut core = new_core(&clock);
-        core.start_focus();
-        clock.advance_ms(3 * MIN);
-
-        let persisted = core.to_persisted("boot-x");
-        assert_eq!(persisted.state, State::FocusRunning);
-        assert_eq!(persisted.phase_started_boottime_ms, BOOT);
-        assert_eq!(persisted.duration_ms, 25 * MIN);
-        assert_eq!(persisted.config, config());
-
-        let restored = Core::from_persisted(persisted, &clock);
-        assert_eq!(restored.view(), core.view());
-        assert_eq!(restored.break_id(), core.break_id());
-        assert_eq!(restored.overtime_notified(), core.overtime_notified());
-    }
 }

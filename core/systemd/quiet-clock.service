@@ -1,10 +1,11 @@
-# Quiet Clock timer daemon (Phase 3).
+# Quiet Clock timer daemon.
 #
 # Installed by `make install-daemon` to ~/.config/systemd/user/quiet-clock.service.
 # It is a plain user service, deliberately not tied to GNOME: the daemon owns
-# state, timekeeping and config, while the Shell extension is just a D-Bus client.
-# That keeps a future physical-clock front-end possible and lets the timer survive
-# a GNOME Shell restart.
+# in-memory state, timekeeping and config, while the Shell extension is just a
+# D-Bus client. That keeps a future physical-clock front-end possible and lets
+# the timer survive a GNOME Shell restart (a Shell restart does not restart the
+# daemon).
 #
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now quiet-clock.service
@@ -19,10 +20,9 @@ After=default.target
 [Service]
 Type=simple
 ExecStart=%h/.local/bin/quiet-clock-daemon
-# State survives crashes; a clean SIGTERM stop is not restarted.
+# A crash restarts the daemon into Idle; a clean SIGTERM stop is not restarted.
 Restart=on-failure
 RestartSec=2
-# Runtime data and config live in one removable directory; the daemon creates it.
 
 [Install]
 WantedBy=default.target

@@ -25,6 +25,10 @@ Later, the same timer will drive a physical analogue clock: hands on a dial, dis
 
 Checks: **U** = core unit test with a fake clock; **I** = integration test over D-Bus; **M** = manual check in GNOME. Tick a box only when its check passes.
 
+> **Superseded 2026-12-13:** the timer is now in-memory only. The persistence
+> decisions below describe what was built earlier; see the last Decisions entry
+> and ISC-23/24/25 for the current rules.
+
 **Display** (`HH`, `MM`, `SS` are zero-padded)
 - [x] ISC-1 (U): Focus shows `HH:MM`, including under one hour (10 min left = `00:10`).
 - [x] ISC-2 (U): Break shows `MM:SS`, refreshing every second; minutes are not capped (`75:00`).
@@ -47,7 +51,7 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 - [x] ISC-15 (U): At zero, break becomes Overtime.
 
 **Overtime**
-- [x] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break, even after a restart.
+- [x] ISC-16 (I, M): Break end sends one desktop notification saying to return to work, never repeated for that break within the daemon session (once per break per session; the in-memory flag is enough because nothing survives a restart).
 - [x] ISC-17 (U): Display is `+MM:SS`, counting up each second from `+00:00`, rounded down. Minutes pass 59 (`+75:03`).
 - [ ] ISC-18 (M): Focus (running and finished) is white on a red background; break and overtime are white on a green background. Only overtime blinks, even if the notification is dismissed, and only the background blinks so the white digits stay visible. *(The earlier green/overtime M passed in Phase 6. The red focus palette, the darker green and the background-only blink still need one live glance; the stylesheet wiring is covered by `make check-extension`.)*
 - [x] ISC-19 (U, M): Blink rate is 0.5 Hz, 1 Hz from `+15:00`, and 2 Hz from `+30:00` onward.
@@ -56,11 +60,11 @@ Checks: **U** = core unit test with a fake clock; **I** = integration test over 
 **Reliability**
 - [x] ISC-21 (U): Time is derived from stored timestamps, never from counting ticks.
 - [ ] ISC-22 (U, M): Time spent suspended counts. Use `CLOCK_BOOTTIME`; Rust's `Instant` does not count suspend on Linux. *(U passes on the production clock; the real suspend/resume M check is the one remaining manual step.)*
-- [x] ISC-23 (I): State and timing survive a restart or crash of the core or GNOME Shell.
-- [x] ISC-24 (I): After a reboot, the clock starts in Idle.
+- [ ] ISC-23 (I): ~~State and timing survive a restart or crash of the core or GNOME Shell.~~ **Intentionally dropped** (2026-12-13): phase persistence is gone; a daemon start begins Idle, while a GNOME Shell restart leaves the daemon and the running phase alive. See [the simplification plan](done/simpler-2026-12-13.md).
+- [ ] ISC-24 (I): ~~After a reboot, the clock starts in Idle.~~ **Intentionally dropped** (2026-12-13): this is no longer a reboot rule but unconditional — every daemon start is Idle. See [the simplification plan](done/simpler-2026-12-13.md).
 
 **Configuration**
-- [x] ISC-25 (I, M): Focus (default 25) and break (default 5) durations are set in whole minutes in a Settings window and persist. *(Live preferences process: SpinRows wrote 7/3 through `SetConfig` and the daemon persisted them; Reset button activated via AT-SPI.)* The Settings window also offers Start/Stop/Restart buttons for the timer daemon; these are lifecycle controls, not persisted settings, so they do not widen ISC-25 or the "no other settings" constraint.
+- [x] ISC-25 (I, M): Focus (default 30) and break (default 5) durations are set in whole minutes in a Settings window. They apply for the daemon's session only and reset to the defaults on every daemon start. *(Live preferences process: SpinRows wrote 7/3 through `SetConfig`; Reset button activated via AT-SPI.)* The Settings window also offers Start/Stop/Restart buttons for the timer daemon; these are lifecycle controls, not settings, so they do not widen ISC-25 or the "no other settings" constraint.
 
 ## Decisions
 
@@ -316,3 +320,33 @@ Append changes here with date and reason, and update the affected criteria.
 - **Checks.** The automated stylesheet/logic test passes for the new classes and
   colours. ISC-18 stays unticked until the live GNOME **M** glance at the darker
   green, the background-only blink and the red focus palette.
+
+2026-12-13 (post-Phase 6 — in-memory timer, simpler daemon):
+- **Persistence dropped entirely (option C).** The daemon keeps the phase,
+  timestamps and configuration in memory. There is no `state.json`, no boot-id
+  reconciliation and no load/reconcile/save engine: `main` constructs
+  `Core::new(Config::default(), BoottimeClock::new())`, starts in Idle and serves
+  D-Bus. Every daemon start (boot, logout/login, `systemctl restart`, crash
+  restart) begins Idle with the defaults. A GNOME Shell restart does not restart
+  the daemon, so it keeps the phase running.
+- **Defaults are now 30/5**; Idle shows `00:30`. `SetConfig` works for the
+  daemon's session only and custom durations are lost on the next daemon start.
+  This supersedes the persistence parts of the Phase 1/3/4/6 decisions,
+  including `state.json`, `QUIET_CLOCK_DATA_DIR` and the startup-notification
+  hand-off.
+- **Criteria.** ISC-23 and ISC-24 are intentionally dropped (see above). ISC-25
+  is rewritten as in-session configuration. ISC-16 becomes "once per break per
+  session": the in-memory `overtime_notified` flag still guarantees exactly one
+  `BreakEnded` while the daemon runs.
+- **Verification.** `cargo test` covers the in-memory machine with the fake
+  clock; the D-Bus suite asserts introspection, a fresh Idle start at `00:30`,
+  commands and no-ops, `Reset`, an in-session config round-trip and change-only
+  focus signals. Elapsed-time behaviour (break, overtime, `BreakEnded`) is
+  unit-tested only: integration tests no longer seed phases or wait real minutes.
+  The manual pass confirms the bar shows `00:30` Idle after install and that
+  Settings changes apply until the next daemon restart.
+- **Removed.** `core/src/{boot,storage,engine,persist,test_support}.rs`,
+  `core/tests/daemon_lifecycle.rs`, `docs/persistence-format.md`, the
+  serde/serde_json dependencies, `QUIET_CLOCK_DATA_DIR`, and the runtime
+  data-directory deletion in `make uninstall`. `make demo` no longer fast-forwards
+  a break; it drives a live daemon with `gdbus`.

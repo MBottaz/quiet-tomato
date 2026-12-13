@@ -1,6 +1,9 @@
 # Quiet Clock — Build Plan Overview
 
 Source of truth: [`docs/ISA-quiet-tomato.md`](../docs/ISA-quiet-tomato.md) v0.2 (criteria ISC-1 … ISC-25).
+
+> **Historical plan.** Phases 1–6 describe what was built at the time. Persistence was later
+> dropped in favour of an in-memory timer; see [simpler-2026-12-13.md](../done/simpler-2026-12-13.md).
 This folder is the phased implementation plan. Tick a box in the ISA only when its check passes
 (**U** = core unit test with fake clock, **I** = integration test over D-Bus, **M** = manual check in GNOME).
 

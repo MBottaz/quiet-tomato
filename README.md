@@ -5,8 +5,8 @@ notification when your break ends. No accounts, no stats, no streak, no sound.
 
 **TL;DR** — clone the repo and run `make install`, then log out and back in on
 Wayland. Left click starts focus or a break, right click opens Settings. The timer
-survives a daemon or Shell restart, starts Idle after a reboot, and is MIT
-licensed.
+keeps running across a GNOME Shell restart, starts Idle on every daemon start,
+and is MIT licensed.
 
 ## Why Quiet Clock
 
@@ -25,11 +25,12 @@ accounts and a window you keep checking. Quiet Clock is the opposite.
   notification. Overtime then keeps counting in the top bar, its background
   blinking faster the longer you stay away, even if you dismiss the notification.
   The white digits stay visible the whole time.
-- **Nothing to lose.** The core daemon derives time from stored timestamps, so a
-  crash or a Shell restart does not restart your phase. After a real reboot the
-  clock returns to Idle.
-- **Local and removable.** No network, accounts, telemetry or cloud. State and
-  settings live in one directory you can delete.
+- **Keeps time across the Shell.** The daemon derives time from a monotonic
+  clock, so a GNOME Shell restart does not restart your phase. Nothing is
+  persisted: a daemon start (log out/in, reboot, crash) begins Idle with the
+  default durations.
+- **Local and removable.** No network, accounts, telemetry or cloud. Nothing is
+  written to disk, so there is no state or settings directory to clean up.
 
 ## What it looks like
 
@@ -39,7 +40,7 @@ background blinks (the digits themselves always stay visible).
 
 | Phase | Top bar | What is happening |
 |---|---|---|
-| Idle | <img src="docs/images/idle.png" alt="Idle: 00:25 on a neutral background" width="340"> | Shows your focus duration but does not count. |
+| Idle | <img src="docs/images/idle.png" alt="Idle: 00:30 on a neutral background" width="340"> | Shows your focus duration but does not count. |
 | Focus | <img src="docs/images/focus.png" alt="Focus: 24:37 on a red background" width="340"> | Red background, counts down in `HH:MM`. Silent when it ends. |
 | Focus finished | <img src="docs/images/focus-finished.png" alt="Focus finished: 00:00 on a red background" width="340"> | Stays red at `00:00` and waits for your click. |
 | Break | <img src="docs/images/break.png" alt="Break: 04:12 on a green background" width="340"> | Green background, counts down in `MM:SS`, refreshing every second. |
@@ -55,7 +56,7 @@ thin GNOME Shell client and follows your Shell theme for the neutral state.
 ## Get started fast
 
 **TL;DR** — install Rust and the GNOME 51 build tools, run `make install`, and
-log out/back in once on Wayland. The top bar should show `00:25`.
+log out/back in once on Wayland. The top bar should show `00:30`.
 
 Requirements: GNOME Shell 51 and a Rust toolchain (`cargo`, `rustc`). The install
 also uses `systemctl`, `gnome-extensions` and the usual desktop D-Bus tools. Test
@@ -73,7 +74,7 @@ immediately. On Wayland, a newly installed extension — or changed extension
 JavaScript/CSS — is only picked up after one logout/login; after that the top bar
 shows the timer.
 
-To remove everything, including the state and settings directory:
+To remove everything:
 
 ```sh
 make uninstall
@@ -106,14 +107,14 @@ whole minutes; changes apply from the next phase. **Reset timer** returns to Idl
 without changing the durations. The same window can start, stop and restart the
 timer daemon.
 
-- **Focus duration:** default 25 minutes.
+- **Focus duration:** default 30 minutes.
 - **Break duration:** default 5 minutes.
 - **Reset timer:** discards the current phase, keeps your durations, and returns
   to Idle.
 - **Timer daemon:** shows whether `quiet-clock.service` is running and offers
-  **Start**, **Stop** and **Restart** buttons. Stopping keeps the phase on disk;
-  starting or restarting resumes from the stored timestamps. These are lifecycle
-  controls, not timer settings.
+  **Start**, **Stop** and **Restart** buttons. A restart begins Idle with the
+  default durations; custom durations last only for the daemon's session. These
+  are lifecycle controls, not timer settings.
 - **End break:** the menu shortcut from a running break or overtime back to focus.
 
 The same operations are available from a terminal if you prefer:
@@ -151,8 +152,8 @@ journalctl --user -u quiet-clock.service -f
 journalctl --user -f -o cat /usr/bin/gnome-shell | grep quiet-clock
 ```
 
-More detailed diagnosis, logs, state-file inspection and the throwaway manual test
-are in the [developer guide](docs/development.md).
+More detailed diagnosis, logs and the throwaway manual test are in the
+[developer guide](docs/development.md).
 
 ## Development, specification and licence
 
@@ -163,6 +164,5 @@ ISA, the D-Bus contract is under `dbus/`, and the project is MIT licensed.
 - [Developer guide](docs/development.md) — build, test, install, tools, debugging.
 - [Ideal State Artifact](docs/ISA-quiet-tomato.md) — criteria and decisions.
 - [D-Bus contract](dbus/README.md) — methods, signals and invariants.
-- [Persistence format](docs/persistence-format.md) — `state.json` layout and load rules.
 
 Quiet Clock is released under the [MIT License](LICENSE).

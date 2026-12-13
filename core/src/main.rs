@@ -1,13 +1,14 @@
-//! `quiet-clock-daemon` — the background timer (Phase 3) and its D-Bus service
-//! (Phase 4).
+//! `quiet-clock-daemon` — the background timer and its D-Bus service.
 //!
-//! The daemon owns the state of the timer, the configuration and the
-//! `org.quietclock.Core` name on the session bus. It loads `state.json` on start
-//! (applying the reboot rule), then wakes once per second to materialize
-//! time-driven transitions, persist them and emit change-only `StateChanged`
-//! signals. Nothing is printed during normal operation; only problems (rejected
-//! file, failed write, lost signal, missing bus) go to stderr, where the systemd
-//! journal collects them.
+//! The daemon owns the timer state, the configuration for this session and the
+//! `org.quietclock.Core` name on the session bus. It starts unconditionally in
+//! Idle with the default configuration (focus 30, break 5), then wakes once per
+//! second to materialize time-driven transitions and emit change-only
+//! `StateChanged` signals. Nothing is printed during normal operation; only
+//! problems (lost signal, missing bus) go to stderr, where the systemd journal
+//! collects them.
+//!
+//! Nothing is persisted: every daemon start begins Idle with the defaults.
 //!
 //! It links no GNOME, GLib or GJS code: the Shell extension is a separate process
 //! talking to this one over D-Bus, so the same core can later drive hardware.
@@ -17,15 +18,15 @@
 use std::process::ExitCode;
 
 use quiet_clock_core::clock::BoottimeClock;
+use quiet_clock_core::config::Config;
 use quiet_clock_core::dbus;
-use quiet_clock_core::engine::Engine;
-use quiet_clock_core::storage::StateStore;
+use quiet_clock_core::state::Core;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let engine = Engine::open(StateStore::from_env(), BoottimeClock::new());
+    let core = Core::new(Config::default(), BoottimeClock::new());
 
-    match dbus::serve(engine).await {
+    match dbus::serve(core).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             // Missing session bus or another instance already owning the name:

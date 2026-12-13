@@ -9,8 +9,8 @@
 # It checks every observable state over D-Bus and asks you to confirm what
 # only a human can see (menu contents, colour, blink, notification).
 #
-# The throwaway data directory means your real state.json and config are never
-# touched. The script refuses to run if another daemon already owns
+# The throwaway daemon persists nothing, so the pass cannot alter your real
+# timer. The script refuses to run if another daemon already owns
 # org.quietclock.Core: stop quiet-clock.service (or the other daemon) first.
 #
 # Requires the extension to be installed and enabled:
@@ -24,7 +24,7 @@ BUS_NAME=org.quietclock.Core
 OBJECT_PATH=/org/quietclock/Core
 INTERFACE=org.quietclock.Core
 BINARY="$ROOT/core/target/debug/quiet-clock-daemon"
-DATA_DIR=
+LOG_DIR=
 DAEMON_PID=
 
 say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
@@ -36,8 +36,8 @@ cleanup() {
         kill "$DAEMON_PID" 2>/dev/null || true
         wait "$DAEMON_PID" 2>/dev/null || true
     fi
-    if [[ -n "$DATA_DIR" ]]; then
-        rm -rf -- "$DATA_DIR"
+    if [[ -n "$LOG_DIR" ]]; then
+        rm -rf -- "$LOG_DIR"
     fi
 }
 trap cleanup EXIT INT TERM
@@ -100,7 +100,7 @@ if core_reachable; then
 
 Another core already owns $BUS_NAME.
 This script needs an exclusive session bus name so it cannot disturb your
-real state. Stop it first, then run this script again:
+real timer. Stop it first, then run this script again:
 
     systemctl --user stop quiet-clock.service    # if installed as a unit
     # or stop the foreground `make run-daemon` with Ctrl+C
@@ -134,9 +134,8 @@ if [[ ! -x "$BINARY" ]]; then
     make -C "$ROOT" build >/dev/null
 fi
 
-DATA_DIR=$(mktemp -d)
-export QUIET_CLOCK_DATA_DIR=$DATA_DIR
-"$BINARY" >"$DATA_DIR/daemon.log" 2>&1 &
+LOG_DIR=$(mktemp -d)
+"$BINARY" >"$LOG_DIR/daemon.log" 2>&1 &
 DAEMON_PID=$!
 
 for _ in $(seq 1 50); do
@@ -144,7 +143,7 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 if ! core_reachable; then
-    echo "FAIL: the throwaway core did not start; see $DATA_DIR/daemon.log" >&2
+    echo "FAIL: the throwaway core did not start; see $LOG_DIR/daemon.log" >&2
     exit 1
 fi
 
@@ -152,7 +151,7 @@ core_call SetConfig 1 1 >/dev/null
 expect_state Idle "fresh start is Idle and shows the focus duration"
 
 say "Phase 5 manual pass — one full cycle at 1 minute per phase"
-note "Test core PID $DAEMON_PID on a throwaway data directory."
+note "Test core PID $DAEMON_PID (nothing is written to disk)."
 note "The top bar should show 00:01."
 note "If it shows --:--, the extension is not connected/running yet."
 
@@ -197,7 +196,7 @@ note "The green background is gone; focus is red and no longer blinking."
 note "The new focus is counting down from 00:01."
 
 say "Done — the script will now stop the throwaway core."
-note "Your real state/config were untouched."
+note "Nothing was persisted; your real timer was not changed."
 note "Restart your real daemon with: systemctl --user start quiet-clock.service"
 note "or: make run-daemon"
 

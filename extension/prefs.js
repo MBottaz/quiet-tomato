@@ -3,9 +3,10 @@
 // The core is the single source of truth: this window reads the durations with
 // `GetConfig`, writes them with `SetConfig` and resets the timer with `Reset`.
 // There is no GSettings schema and no second copy of the values. The only
-// persisted settings are the two durations — the ISA forbids others. The Timer
-// daemon group adds lifecycle buttons (start/stop/restart the systemd user
-// service); they change no setting and only run `systemctl --user`.
+// settings are the two durations — the ISA forbids others — and they last for
+// the daemon's session only. The Timer daemon group adds lifecycle buttons
+// (start/stop/restart the systemd user service); they change no setting and only
+// run `systemctl --user`.
 //
 // The window is built in code with Adwaita rows instead of a Gtk.Builder .ui
 // file: for a handful of rows it keeps the whole settings surface in one
@@ -24,7 +25,7 @@ const DBUS_PATH = '/org/quietclock/Core';
 const DBUS_IFACE = 'org.quietclock.Core';
 const DAEMON_SERVICE = 'quiet-clock.service';
 
-const DEFAULT_FOCUS_MINUTES = 25;
+const DEFAULT_FOCUS_MINUTES = 30;
 const DEFAULT_BREAK_MINUTES = 5;
 const MAX_MINUTES = 999;
 
@@ -85,8 +86,8 @@ export default class QuietClockPreferences extends ExtensionPreferences {
         const daemon = new Adw.PreferencesGroup({
             title: _('Timer daemon'),
             description: _('The timer daemon runs as the systemd user service ' +
-                           'quiet-clock.service. Stopping or restarting it keeps ' +
-                           'the current phase on disk.'),
+                           'quiet-clock.service. Stopping or restarting it starts ' +
+                           'again in Idle with the default durations.'),
         });
         page.add(daemon);
 
@@ -106,7 +107,7 @@ export default class QuietClockPreferences extends ExtensionPreferences {
                 _('Could not start the timer daemon.'))));
         daemon.add(this._daemonRow(
             _('Stop the timer daemon'),
-            _('Stop quiet-clock.service; the phase is kept and resumes when started again.'),
+            _('Stop quiet-clock.service; stopping discards the current phase and durations.'),
             _('Stop'),
             () => this._daemonAction(
                 'stop',
@@ -114,7 +115,7 @@ export default class QuietClockPreferences extends ExtensionPreferences {
                 _('Could not stop the timer daemon.'))));
         daemon.add(this._daemonRow(
             _('Restart the timer daemon'),
-            _('Stop and start quiet-clock.service, resuming from stored timestamps.'),
+            _('Stop and start quiet-clock.service; it begins Idle with the default durations.'),
             _('Restart'),
             () => this._daemonAction(
                 'restart',
@@ -160,7 +161,7 @@ export default class QuietClockPreferences extends ExtensionPreferences {
             this._saved = [focus, breakMinutes];
         } catch (err) {
             // Keep the rows as the user left them: the daemon may come back and
-            // the next change retries. Nothing was persisted.
+            // the next change retries. The value was not applied.
             console.warn(`${LOG_PREFIX} SetConfig failed: ${err.message}`);
             this._toast(_('Could not save the durations. Is the timer daemon running?'));
         }

@@ -2,12 +2,12 @@
 # Phase 5 extension UI, Phase 6 settings/packaging)
 #
 #   make            build the core and validate the contracts
-#   make test       run the Rust unit, daemon lifecycle and D-Bus tests
+#   make test       run the Rust unit and D-Bus tests
 #   make check      validate D-Bus XML + extension logic + tests
 #   make demo       drive the real daemon with gdbus on a private bus
 #   make run-daemon          run the daemon on your session bus
 #   make install             install and enable the daemon + extension
-#   make uninstall           remove both and the runtime data directory
+#   make uninstall           remove both (nothing is persisted)
 #   make install-extension   copy the extension into the local extensions dir
 #   make install-daemon      install the daemon binary + systemd user unit
 #
@@ -19,7 +19,6 @@ UUID    := quiet-clock@quietclock.org
 EXT_DIR := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 EXT_FILES := extension/metadata.json extension/extension.js extension/prefs.js \
              extension/logic.js extension/stylesheet.css
-DATA_DIR := $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)/quiet-clock
 
 CARGO   := cargo
 CARGO_MANIFEST := core/Cargo.toml
@@ -80,8 +79,7 @@ install: install-daemon install-extension
 	@echo "Uninstall with: make uninstall"
 
 uninstall: uninstall-extension uninstall-daemon
-	rm -rf $(DATA_DIR)
-	@echo "Removed the extension, the daemon and $(DATA_DIR)"
+	@echo "Removed the extension and the daemon (nothing is persisted)"
 
 install-daemon:
 	$(CARGO) build --release --manifest-path $(CARGO_MANIFEST)
@@ -97,7 +95,7 @@ uninstall-daemon:
 	-systemctl --user disable --now quiet-clock.service
 	rm -f $(USER_UNIT_DIR)/quiet-clock.service $(BIN_DIR)/quiet-clock-daemon
 	-systemctl --user daemon-reload
-	@echo "Removed the daemon binary and user unit (data dir untouched)"
+	@echo "Removed the daemon binary and user unit"
 
 install-extension:
 	install -d $(EXT_DIR)

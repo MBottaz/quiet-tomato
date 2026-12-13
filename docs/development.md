@@ -9,8 +9,7 @@ feature.
 
 Source of truth for behaviour: [`docs/ISA-quiet-tomato.md`](ISA-quiet-tomato.md).
 D-Bus contract: [`dbus/README.md`](../dbus/README.md) and
-[`dbus/org.quietclock.Core.xml`](../dbus/org.quietclock.Core.xml). Persisted
-format: [`docs/persistence-format.md`](persistence-format.md).
+[`dbus/org.quietclock.Core.xml`](../dbus/org.quietclock.Core.xml).
 
 ## Architecture and layout
 
@@ -22,10 +21,10 @@ systemd user service.
 ```
 core/        Rust crate: library + daemon binary (state, timekeeping, config, D-Bus)
   systemd/   user unit for the daemon
-  tests/     process-level lifecycle tests + D-Bus integration tests
+  tests/     D-Bus integration tests
 extension/   GNOME Shell extension: extension.js, logic.js, prefs.js, stylesheet.css
 dbus/        D-Bus interface XML and its contract documentation
-docs/        ISA, phase plan, persistence format, this guide, README images
+docs/        ISA, phase plan, this guide, README images
 tools/       contract checks, extension-logic tests, demo and manual-test scripts
 ```
 
@@ -34,23 +33,22 @@ Commit boundaries that keep the design honest:
 | Contract | Source of truth |
 |---|---|
 | D-Bus API (`org.quietclock.Core`) | [`dbus/org.quietclock.Core.xml`](../dbus/org.quietclock.Core.xml), explained in [`dbus/README.md`](../dbus/README.md) |
-| Persisted state + config (`~/.local/share/quiet-clock/state.json`) | [`docs/persistence-format.md`](persistence-format.md), types in `core/src/persist.rs` |
-| State vocabulary (`Idle`, `FocusRunning`, `FocusFinished`, `BreakRunning`, `Overtime`) | `core/src/state.rs`, shared verbatim by JSON and D-Bus |
+| State vocabulary (`Idle`, `FocusRunning`, `FocusFinished`, `BreakRunning`, `Overtime`) | `core/src/state.rs`, shared verbatim by Rust and D-Bus |
 | Display text and blink rates | `core/src/display.rs` — pure functions, no clock or I/O |
 | Focus/break colours and click decisions | `extension/logic.js` + `extension/stylesheet.css`, tested by `make check-extension` |
 | Daemon start/stop/restart | `extension/prefs.js` runs `systemctl --user`; lifecycle control, not a setting or a D-Bus method |
 
-Runtime data (state + config) lives in one removable directory:
-`${QUIET_CLOCK_DATA_DIR:-${XDG_DATA_HOME:-~/.local/share}/quiet-clock}/state.json`.
-`QUIET_CLOCK_DATA_DIR` is the test/portable override. There is no GSettings
-schema, no separate config file and no network access. The top-bar label uses a
+Nothing is persisted: the phase and configuration live in the daemon's memory,
+and every daemon start is Idle with the default 30/5 durations. There is no
+GSettings schema, no state file and no network access. The top-bar label uses a
 monospace face and tabular figures so changing digits never shift the panel.
 
-**Status:** v0.1.0, Phase 6 complete. Phase notes are in [`docs/done/`](done/) and
-the plan in [`docs/todo/00-overview.md`](todo/00-overview.md). The only ISA checks
-still owed are the real suspend/resume **M** check (ISC-22) and a live glance at
-the red focus palette, the darker break green and the background-only overtime
-blink (ISC-18).
+**Status:** v0.1.0, Phase 6 complete. The timer is in-memory only (ISC-23/24 are
+intentionally dropped; see the last ISA decision). Phase notes are in
+[`docs/done/`](done/) and the plan in [`docs/todo/00-overview.md`](todo/00-overview.md).
+The only ISA checks still owed are the real suspend/resume **M** check (ISC-22)
+and a live glance at the red focus palette, the darker break green and the
+background-only overtime blink (ISC-18).
 
 ## Prerequisites
 
@@ -74,22 +72,20 @@ full Rust suite; unit tests use a fake clock, integration tests start a private
 
 ```sh
 make            # cargo build + contract checks + tests
-make test       # cargo test (unit + daemon lifecycle, no GNOME needed)
+make test       # cargo test (unit + D-Bus integration, no GNOME needed)
 make check      # xmllint + D-Bus contract + extension logic + cargo tests
 make check-dbus       # XML introspection contract only
 make check-extension  # plain gjs: clicks, menu visibility, colours, blink intervals
 make run-daemon       # run the daemon in the foreground (Ctrl+C stops it)
 ```
 
-`make test` includes process-level checks that spawn the real daemon, kill it
-mid-focus and mid-overtime, restart it and assert the state survived, and that
-`ldd` shows no GNOME/GLib libraries. The D-Bus suite
-(`core/tests/dbus_service.rs`) starts a **private `dbus-daemon` per test**, so it
-never touches your session bus and can run in parallel. It asserts the contract by
-introspection, change-only signals (one per second in break/overtime, none per
-second in focus), `BreakEnded` exactly once across restarts, command semantics,
-`Reset`, config round-trip and restart recovery. A fresh data directory stays
-`Idle` until an explicit command: starting the daemon never starts a phase.
+The D-Bus suite (`core/tests/dbus_service.rs`) starts a **private `dbus-daemon`
+per test**, so it never touches your session bus and can run in parallel. It
+asserts the contract by introspection, a fresh Idle start at `00:30`, change-only
+signals, command semantics and no-ops, `Reset` and an in-session config
+round-trip. Elapsed-time behaviour (break, overtime, `BreakEnded`) is unit-tested
+with the fake clock; integration tests never wait real minutes. A fresh daemon
+stays `Idle` until an explicit command: starting it never starts a phase.
 
 `make check-extension` runs `tools/test-extension-logic.js` with plain `gjs`: the
 left-click decision table for every state (ISC-7/8), "End break" menu visibility
@@ -127,8 +123,8 @@ gnome-extensions enable quiet-clock@quietclock.org
 ```
 
 `make install-daemon` restarts an already-running service after replacing the
-binary, so the new daemon code takes effect immediately (state is reloaded from
-`state.json`, ISC-23). On Wayland, a **newly installed extension directory** — or
+binary, so the new daemon code takes effect immediately (a restart begins Idle at
+30/5; custom durations are session-only). On Wayland, a **newly installed extension directory** — or
 any changed extension JavaScript/CSS — needs one logout/login before the Shell
 loads it; re-enabling the extension is not enough because GJS caches the module.
 Settings changes do not need a reload: the preferences window is a fresh process
@@ -136,16 +132,16 @@ each time.
 
 Settings also has a **Timer daemon** group with a status row and **Start**,
 **Stop** and **Restart** buttons. They call `systemctl --user <action>
-quiet-clock.service` asynchronously, so the window never blocks. Stopping keeps
-the phase on disk and starting/restarting resumes it from the stored timestamps.
+quiet-clock.service` asynchronously, so the window never blocks. Stopping or
+restarting begins Idle with the default durations; custom durations last only for
+the daemon's session.
 If the unit is not installed, the buttons report a failure toast; use
 `make install-daemon` first. These controls are lifecycle actions, not timer
 settings, so ISC-25 (durations only) is unaffected.
 
-`make uninstall` removes the extension, the daemon unit and the runtime data
-directory (`~/.local/share/quiet-clock/`). `make uninstall-extension` and
-`make uninstall-daemon` remove the pieces separately; those two leave the data
-directory in place.
+`make uninstall` removes the extension and the daemon unit. Nothing is persisted,
+so there is no runtime data directory to clean up. `make uninstall-extension` and
+`make uninstall-daemon` remove the pieces separately.
 
 The systemd unit is deliberately desktop-independent (no GNOME libraries, no
 autostart entry): it starts with the user manager, survives a Shell restart and
@@ -165,7 +161,7 @@ human can confirm in the Shell.
 | `make` / `make check` | Build and run all automated evidence: Rust tests, D-Bus contract, extension logic. |
 | `make check-dbus` (`tools/check-dbus-xml.py`) | Validates the live XML and the state vocabulary; catches contract drift. |
 | `make check-extension` (`tools/test-extension-logic.js`) | Plain `gjs` tests for click mapping, menu visibility, colour classes and blink intervals. |
-| `make demo` (`tools/demo.sh`) | Private bus + throwaway state, seeds a break ending in two seconds and drives the real daemon with `gdbus`. No side effects. |
+| `make demo` (`tools/demo.sh`) | Private bus and a fresh Idle daemon; drives focus, Reset and config and shows the signal stream with `gdbus`. No side effects. |
 | `tools/manual-extension-test.sh` | Guided one-cycle human pass at 1-minute phases using a throwaway core: menu, colours, background-only blink, notification. |
 | `gdbus` / `busctl` | Call methods, inspect the live interface, watch signals. Recipes below. |
 | `systemctl --user` / `journalctl --user` | Daemon lifecycle and logs. |
@@ -177,7 +173,7 @@ human can confirm in the Shell.
 The daemon is usable without the extension. Two ways:
 
 ```sh
-make demo     # private bus + throwaway state, ends in ~4 s; no side effects
+make demo     # private bus + fresh Idle daemon, runs a few seconds; no side effects
 ```
 
 or against your real session bus (stop the systemd unit first if it is running):
@@ -210,14 +206,15 @@ gdbus monitor --session --dest org.quietclock.Core
 busctl --user introspect org.quietclock.Core /org/quietclock/Core
 ```
 
-The full cycle takes real time (focus 25 min, break 5 min by default). Use a
-throwaway state or change `SetConfig`, or use `make demo` for a fast look at the
-overtime behaviour (it seeds a break that ends two seconds after startup).
+The full cycle takes real time (focus 30 min, break 5 min by default). Change
+the durations with `SetConfig`; they last until the daemon restarts. `make demo`
+shows the Idle start, a focus countdown and the signal stream, but cannot
+fast-forward a break.
 
 ## Debugging
 
 **TL;DR** — `--:--` means the extension is loaded but the daemon is not on the
-bus; check the unit first, then the state file, then the Shell log. Use
+bus; check the unit first, then the daemon log, then the Shell log. Use
 `gdbus monitor` to see whether the core or the UI is at fault.
 
 - `cargo: command not found` → install the Rust toolchain (`cargo`, `rustc`).
@@ -243,10 +240,10 @@ bus; check the unit first, then the state file, then the Shell log. Use
 - The digits do not update during a break → call `GetState` and watch
   `gdbus monitor`; the core should emit a new `MM:SS` value every second. If the
   core is silent, the daemon is stale or not the process you think it is.
-- The timer is already counting after a logout/login → that is a same-boot daemon
-  restart (ISC-23), not a phase started by the system. After a real reboot the
-  clock always starts Idle (ISC-24); run `Reset` in Settings to stop a phase
-  without waiting for the countdown.
+- The timer is Idle after a logout/login, reboot or service restart → expected:
+  every daemon start is Idle at 30/5 and custom durations are session-only. A
+  GNOME Shell restart (not a logout) leaves the daemon running, so the phase
+  keeps counting.
 - Right-click → Settings does nothing right after adding `prefs.js` in a running
   Wayland session → GNOME caches "has prefs" when it starts. Log out and back in
   once; the Settings window then opens (it is rebuilt each time, so later edits
@@ -262,16 +259,12 @@ bus; check the unit first, then the state file, then the Shell log. Use
 - Shell-side log for the extension:
   `journalctl --user -f -o cat /usr/bin/gnome-shell | grep quiet-clock`.
 - Daemon log: `journalctl --user -u quiet-clock.service -f`.
-- Inspect persisted state: `${XDG_DATA_HOME:-~/.local/share}/quiet-clock/state.json`
-  (format and load rules in [`persistence-format.md`](persistence-format.md)).
-- Reset a wedged development state safely: stop the service, delete the
-  throwaway/real data directory only if you accept losing the phase and config, or
-  call `Reset` / `SetConfig` over D-Bus.
+- Reset a wedged timer: call `Reset` in Settings (or over D-Bus), or restart the
+  service; both return to Idle. Nothing is written to disk.
 
-The guided human pass (`tools/manual-extension-test.sh`) starts a throwaway core
-with 1-minute phases, so your real `state.json` and config are never touched. It
-refuses to run while another daemon owns `org.quietclock.Core`; stop
-`quiet-clock.service` first. It checks each state over D-Bus and asks you to
+The guided human pass (`tools/manual-extension-test.sh`) starts a throwaway
+daemon with 1-minute phases; nothing is persisted. It refuses to run while another
+daemon owns `org.quietclock.Core`; stop `quiet-clock.service` first. It checks each state over D-Bus and asks you to
 confirm the human bits:
 
 ```sh
@@ -293,7 +286,7 @@ D-Bus contract change to the XML, make the extension decision testable in
    GNOME) and a dated decision explaining the trade-off.
 2. **Core first.** Put state/time/display logic in `core/src/` with unit tests. No
    GNOME, D-Bus or I/O in `state.rs`/`display.rs`; everything time-dependent must
-   derive from stored timestamps through the injected `Clock`.
+   derive from phase timestamps through the injected `Clock`.
 3. **Contract next.** If the extension needs a new method/signal/field, update
    `dbus/org.quietclock.Core.xml` and `dbus/README.md` together, then
    `core/src/dbus.rs` and the integration tests.
